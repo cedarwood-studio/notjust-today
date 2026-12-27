@@ -1,0 +1,44 @@
+/* The signed-out home page. No script, no web fonts, the app's own colors. */
+:root {
+  color-scheme: light dark;
+  --bg: #f7f6f2; --surface: #ffffff; --text: #1f1f1f; --muted: #66645e;
+  --ink: #1f1f1f; --on-ink: #ffffff; --line: #d9d5cb;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #16181c; --surface: #1f2228; --text: #e8e6e1; --muted: #a3a09a; --ink: #f0eee9; --on-ink: #16181c; --line: #353942; }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.top, main, .foot { max-width: 62rem; margin: 0 auto; padding: 0 16px; }
+.top { padding-top: 18px; padding-bottom: 18px; }
+.brand { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 1.05rem; }
+.hero { max-width: 40rem; padding: 4vh 0 1.5rem; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.1; margin: 0 0 0.6rem; letter-spacing: -0.01em; }
+h2 { font-size: 1.15rem; margin: 0 0 0.35rem; }
+.lede { font-size: 1.15rem; margin: 0 0 1.4rem; }
+.cta { margin: 0 0 0.8rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.btn {
+  display: inline-block; padding: 0.7em 1.2em; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); text-decoration: none; font-weight: 600; min-height: 44px;
+}
+.btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.btn:hover { border-color: var(--muted); }
+.price { color: var(--muted); }
+.fine { color: var(--muted); font-size: 0.92rem; margin: 0; }
+.sample { margin: 1.5rem 0 2.5rem; }
+.sample img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
+.sample figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 0.5rem; }
+.points { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.5rem 2rem; margin-bottom: 2.5rem; }
+.points p, .pro p { margin: 0 0 0.75rem; }
+.pro { max-width: 44rem; margin-bottom: 2.5rem; }
+.pro { padding: 1.25rem 1.25rem 0.5rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.foot { padding-top: 1rem; padding-bottom: 2.5rem; color: var(--muted); font-size: 0.92rem; border-top: 1px solid var(--line); }
+.foot p { margin: 0.4rem 0; }
+.foot .fine { font-size: 0.8rem; }
+.brand { text-decoration: none; }
+.brand .mark { display: block; border-radius: 6px; }

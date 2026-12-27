@@ -1,0 +1,54 @@
+{
+  "name": "notjust-today",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A year view of Google Calendar that shows only the events that run for days.",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cedarwood-studio/notjust-today.git"
+  },
+  "homepage": "https://notjust.today",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "node scripts/dev.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:e2e",
+    "typecheck": "tsc --noEmit",
+    "deploy": "node scripts/deploy.ts",
+    "deploy:hosted": "node scripts/deploy-hosted.ts",
+    "deploy:sandbox": "node scripts/deploy-sandbox.ts",
+    "screens": "SCREENS=1 playwright test screens",
+    "make-test-calendars": "node scripts/make-test-ics.ts out/ics",
+    "perf:measure": "playwright test -c playwright.perf.config.ts measure",
+    "perf:soak": "playwright test -c playwright.perf.config.ts soak",
+    "size": "node scripts/check-bundle-size.mjs dist",
+    "verify": "node scripts/verify.ts",
+    "pro:records": "node scripts/pro-records.ts",
+    "poll:tally": "node scripts/poll-tally.ts",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.29.13",
+    "@playwright/test": "1.64.1",
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2",
+    "wrangler": "4.158.0"
+  },
+  "dependencies": {
+    "preact": "^11.2.0"
+  },
+  "overrides": {
+    "ws": "8.23.0",
+    "css-what": "8.1.0",
+    "domutils": "^4.1.2"
+  }
+}

@@ -1,0 +1,115 @@
+// Not Just Today on Cloudflare Workers. This top-level Worker is named notjust-today-selfrun (rename it if you like), never the hosted copy's
+// name, so deploying it can never replace the hosted Worker. `npm run deploy` builds the front end and deploys these top-level settings to your
+// own Cloudflare account, once PRIVACY_OPERATOR and PRIVACY_CONTACT below name you (`npm run build && npx wrangler deploy` does the same
+// without that check). The `demo` block further down is the hosted copy at notjust.today; only `npm run deploy:hosted`, inside the
+// public repository's Deploy workflow, deploys it.
+// Secrets are not in this file. Set them once with `npx wrangler secret put <NAME>`:
+//   TOKEN_KEY             32 random bytes, base64 (encrypts every stored Google key)
+//   GOOGLE_CLIENT_ID      from the Google Cloud OAuth client
+//   GOOGLE_CLIENT_SECRET  from the Google Cloud OAuth client
+// The handover (docs/handover.md) walks through each step.
+// COMMIT (the deployed commit's full hash, shown as a "Version" label on the home page, privacy and terms and by /healthz) is not set here: `npm run deploy` passes it with --var.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "notjust-today-selfrun",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Every request goes through the Worker, so every response carries the security headers.
+    "run_worker_first": true,
+    "not_found_handling": "none"
+  },
+  // The one thing stored: the encrypted key per signed-in person. Created on the first deploy.
+  "kv_namespaces": [{ "binding": "SESSIONS" }],
+  // AUTH_LIMITER slows down repeated sign-in attempts and the thanks page: 10 a minute from one address.
+  // API_LIMITER caps the read API (/api/calendars, /api/events, /api/changes) at 200 a minute for each signed-in session,
+  // far above a normal sync and far below what could spend the Google quota (the reasoning is by READ_LIMIT_PER_MINUTE in
+  // src/server/limits.ts; keep the two numbers equal).
+  "ratelimits": [
+    { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 200, "period": 60 } }
+  ],
+  // The privacy notice (/privacy) names who runs this copy and how to reach them. Edit both before you
+  // publish your own Google project; the handover says why.
+  // The home page (/) and the terms (/terms) use the same two, plus these:
+  //   OPERATOR_URL    optional link for "Made by ..." in the home page's footer
+  //   PRO_URL         the Pro preorder's Stripe Payment Link. Offered only inside the signed-in app, never on the home page
+  //   PRO_PRICE       the preorder's price as shown, for example "$19"
+  //   PRO_SHIPS_BY    the month Pro is set to ship by, for example "February 2027" (the page says "by the end of ...").
+  //   PRO_PREORDER    the one switch for everything about Pro: "on" is a copy that sells it; anything else keeps all of it
+  //                   off (no Pro, vote or payment entry, wording, route or paragraph, no account fingerprint worked out
+  //                   or stored, no record written) and every feature is open to everyone. "on" opens the preorder once
+  //                   it also has the three settings above, PRO_LINK_ID and the secrets STRIPE_READ_KEY and ACCOUNT_KEY (32
+  //                   random bytes, base64; see the handover). Until then the app keeps the free Pro question.
+  //   PRO_LINK_ID     the Payment Link's id (plink_...), needed to open the preorder, with the secret STRIPE_READ_KEY: a restricted
+  //                   Stripe key that can read Checkout Sessions, PaymentIntents and Charges. With them, the thanks page asks
+  //                   Stripe whether a payment is real and from this link before it records anything. With the secret STRIPE_WEBHOOK_SECRET too, Stripe tells the
+//                   Worker about each payment, refund and closed dispute at https://<your domain>/stripe/webhook (the handover's
+//                   "The Stripe webhook"); without it a refund is noticed within a day. Without the key the
+  //                   preorder doesn't open: with neither setting there is no offer, and with PRO_LINK_ID set a new preorder is refused and nothing new is recorded (the handover's "The read-only Stripe key").
+  //                   Set the after-payment redirect to https://<your domain>/pro/thanks?session_id={CHECKOUT_SESSION_ID}
+  //   ALLOW_INDEXING  the launch switch. "yes" lets search engines index the home page, privacy and terms;
+  //                   anything else keeps every page noindex and robots.txt closed
+  //   SOURCE_URL      where your copy's source code is, shown as a "Source" link on the home page, privacy and terms.
+  //                   The license (AGPL-3.0, section 13) asks a modified copy to offer its source to the people who use it
+  //   PRIVACY_AI_HELPER  the AI service you use to read preorder ideas, as the privacy notice names it. Empty names none;
+  //                   left out, the notice names the hosted copy's ("Anthropic's Claude")
+  "vars": {
+    "PRIVACY_OPERATOR": "OPERATOR NAME (edit before publishing)",
+    "PRIVACY_CONTACT": "you@example.com",
+    "OPERATOR_URL": "",
+    "PRO_URL": "",
+    "PRO_PRICE": "",
+    "PRO_SHIPS_BY": "",
+    "PRO_PREORDER": "off",
+    "ALLOW_INDEXING": "no",
+    "SOURCE_URL": "",
+    "PRIVACY_AI_HELPER": ""
+  },
+  // Workers Logs: the app's own lines (errors and sign-in events, never tokens or calendar contents). Cloudflare's automatic
+  // per-request lines are off, because they would carry each request's address with its query.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "env": {
+    // The hosted copy at notjust.today, run by Cedarwood Studio on its own Cloudflare account, deployed only by `npm run deploy:hosted`
+    // inside the public repository's Deploy workflow (.github/workflows/deploy.yml).
+    // Not needed in your copy; delete this block.
+    "demo": {
+      "name": "notjust-today",
+      // Served at notjust.today; www redirects there. The workers.dev address is off, so every request reaches the Worker
+      // through the domain and its zone's settings.
+      "workers_dev": false,
+      "routes": [
+        { "pattern": "notjust.today", "custom_domain": true },
+        { "pattern": "www.notjust.today", "custom_domain": true }
+      ],
+      "vars": {
+        "CANONICAL_ORIGIN": "https://notjust.today",
+        "PRIVACY_OPERATOR": "Cedarwood Studio",
+        "PRIVACY_CONTACT": "hello@cedarwood.studio",
+        "OPERATOR_URL": "https://cedarwood.studio",
+        // The public repository this copy is deployed from: the "Source" link, the version label's commit link and
+        // "verify it yourself". scripts/deploy-hosted.ts deploys only from this repository's Deploy workflow.
+        "SOURCE_URL": "https://github.com/cedarwood-studio/notjust-today",
+        // The Pro preorder (docs/handover.md, "Turning the preorder on"): a $19 one-time Stripe Payment Link, card only.
+        "PRO_PREORDER": "on",
+        "PRO_URL": "https://buy.stripe.com/9B69AU1Aj9sLaGGgl6dIA0a",
+        "PRO_PRICE": "$19",
+        "PRO_SHIPS_BY": "February 2027",
+        // The id of that Payment Link: the Worker accepts a payment as a preorder only if Stripe says it came from this link.
+        "PRO_LINK_ID": "plink_1UkY0gL3COXHuf2S8X67lJev",
+        // The launch switch: "yes" opens the home page, privacy and terms to search engines. Flipped 2026-11-27.
+        "ALLOW_INDEXING": "yes"
+      },
+      // The id of the hosted copy's store. Admin scripts (scripts/poll-tally.ts, scripts/pro-records.ts) find it by this id, never by its title.
+      "kv_namespaces": [{ "binding": "SESSIONS", "id": "d96860973a954873b7fed52571e11e9e" }],
+      "ratelimits": [
+        { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+        { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 200, "period": 60 } }
+      ]
+    }
+  }
+}

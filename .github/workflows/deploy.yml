@@ -1,0 +1,80 @@
+name: Deploy
+# Deploys the hosted copy, only from master, only on request, and only once this repository is public. The
+# `production` environment holds the Cloudflare credentials and requires a reviewer. Each run signs the browser
+# files and the Worker bundle it built (a build attestation), so `gh attestation verify` can tie them to this commit,
+# then checks the live site with `npm run verify`, the same check anyone can run. scripts/deploy-hosted.ts refuses to
+# run anywhere but here.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+# One deploy at a time, and a queued one waits instead of cancelling the one running, so an older commit never lands last.
+concurrency:
+  group: production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # The browser tests run in ci.yml, not here, so this run needs that workflow's `test` check to have passed on this exact commit.
+      - name: Require a passing CI run on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs?check_name=test&per_page=100" \
+            --jq '[.check_runs[] | select(.name == "test" and .app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion // "none"')
+          echo "The test check on ${{ github.sha }}: $conclusion"
+          [ "$conclusion" = "success" ] || { echo "::error::CI has not passed on this commit. Wait for it, or fix it, then run this again."; exit 1; }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build, and check the bundle-size budget
+        run: npm run build && npm run size
+      - name: Bundle the Worker without deploying it
+        run: npx wrangler deploy --env demo --dry-run --outdir out/worker
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/**
+            out/worker/*.js
+      # wrangler bundles the Worker again when it deploys (it cannot take a finished bundle), so bundle it once more here and
+      # fail before the upload unless the result is byte for byte the bundle signed above.
+      - name: Check the Worker to deploy is the one signed
+        run: |
+          npx wrangler deploy --env demo --dry-run --outdir out/worker-again
+          cmp out/worker/index.js out/worker-again/index.js
+          echo "The Worker bundle matches the signed one."
+      # The guarded deploy script: master only, clean tree, HEAD equal to origin/master. `--prebuilt` makes it deploy the dist/
+      # signed above instead of rebuilding it (the checks already ran in this job), and deploys the hosted copy with the commit
+      # as its version label.
+      - name: Deploy the hosted copy
+        run: npm run deploy:hosted -- --prebuilt
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # The same check a visitor runs (README, "Verify the hosted copy"): the live site reports this commit and serves
+      # exactly the browser files it builds. A new version can take a few seconds to reach every location, so it tries again.
+      - name: Verify the live site against this commit
+        run: |
+          for i in 1 2 3 4 5 6; do
+            npm run verify -- https://notjust.today && exit 0
+            echo "Not verified yet (try $i of 6); trying again in 20 seconds."
+            sleep 20
+          done
+          echo "::error::The live site does not match this commit. Check it, and roll back if needed (docs/handover.md, \"Rolling back\")."
+          exit 1

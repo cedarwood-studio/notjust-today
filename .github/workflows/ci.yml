@@ -1,0 +1,62 @@
+name: CI
+# Every pull request, and every push to master (a merge): type check, unit and server tests, the bundle-size budget, the
+# dependency audit, then the browser tests (one or more per acceptance check) against the real Worker.
+# The slower always-open soak runs nightly and on demand (perf.yml).
+# One run per change: a branch push is covered by its pull request, so `push` is master only. A newer push to the
+# same pull request cancels the superseded run; a run on master is never cancelled.
+on:
+  push:
+    branches: [master]
+  pull_request:
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build, and check the bundle-size budget (scripts/check-bundle-size.mjs)
+        run: npm run build && npm run size
+      - name: The build is reproducible (the same commit built in a second directory gives the same files)
+        run: |
+          hashes() { (cd "$1/dist" && find . -type f | sort | xargs sha256sum); }
+          hashes . > "$RUNNER_TEMP/first.txt"
+          git worktree add --detach "$RUNNER_TEMP/second" HEAD
+          (cd "$RUNNER_TEMP/second" && npm ci && npm run build)
+          hashes "$RUNNER_TEMP/second" | diff "$RUNNER_TEMP/first.txt" -
+      - name: Dependency audit (fails on any known high or critical issue)
+        run: npm audit --audit-level=high
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+        env:
+          CI: "1"
+      - name: Screenshots of the signed-out home page, for review
+        run: SCREENS=1 npx playwright test screens -g "screenshot home"
+        env:
+          CI: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: home-page-screens
+          path: docs/screens/home-*.png
+          retention-days: 7
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7

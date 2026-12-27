@@ -1,0 +1,26 @@
+// For the browser tests only (npm run test:e2e): the same Worker, pointed at the stand-in
+// Google on this machine, with a high sign-in limit because the tests sign in many times.
+// Never deployed.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "notjust-today-test",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true, "not_found_handling": "none" },
+  "kv_namespaces": [{ "binding": "SESSIONS", "id": "local-test-sessions" }],
+  "ratelimits": [
+    { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 60 } },
+    { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 100000, "period": 60 } }
+  ],
+  "vars": {
+    // The per-address daily limits (src/server/limits.ts) times 1000: the suite signs in hundreds of times from one address.
+    "DAILY_LIMIT_FACTOR": "1000",
+    // A copy that sells Pro, like the hosted one (the free question is open here; the server tests cover the switch off).
+    "PRO_PREORDER": "on",
+    "PRIVACY_OPERATOR": "Test Operator",
+    "PRIVACY_CONTACT": "privacy@example.test",
+    "GOOGLE_TEST_BASE": "http://127.0.0.1:8790",
+    "GOOGLE_CLIENT_ID": "fake-client-id.apps.example",
+    "GOOGLE_CLIENT_SECRET": "fake-client-secret"
+  }
+}

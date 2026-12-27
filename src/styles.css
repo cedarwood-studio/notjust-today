@@ -1,0 +1,341 @@
+:root {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --text: #1f1f1f;
+  --muted: #66645e;
+  --ink: #1f1f1f;
+  --on-ink: #ffffff;
+  --line: #d9d5cb;
+  --line-soft: #e8e5dd;
+  --we: #ecE8de;
+  --none: #e4e0d6;
+  --danger: #b3261e;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  color-scheme: light dark;
+  --mlabel: 3.6rem;
+  --head: max(16px, 1.35rem);
+  --blockfont: max(11px, 0.8rem);
+  --small: max(10px, 0.7rem);
+  --lane: calc(var(--blockfont) * 1.5 + 2px);
+  /* The narrowest a day column gets; below this the grid scrolls sideways instead of squeezing. */
+  --colmin: 26px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181c;
+    --surface: #1f2228;
+    --text: #e8e6e1;
+    --muted: #a3a09a;
+    --ink: #f0eee9;
+    --on-ink: #16181c;
+    --line: #353942;
+    --line-soft: #2a2e35;
+    --we: #23272e;
+    --none: #2a2d33;
+    --danger: #f2827a;
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  }
+}
+
+* { box-sizing: border-box; }
+/* Type scales with the window's width, and is also bounded by its height: about 50px of window height per pixel of
+   type once the header is taken off, so twelve rows always have room for a day number and a lane. Below 12px the
+   rows stop shrinking (see .row) and the grid scrolls instead. */
+html { font-size: clamp(12px, min(0.625vw, calc((100vh - 60px) / 50)), 22px); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+h1, h2 { margin: 0; font-weight: 650; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* ---------- buttons and switches ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.4em;
+  min-height: 2.25rem; padding: 0.25em 0.8em;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); cursor: pointer; white-space: nowrap;
+}
+.btn:hover { border-color: var(--muted); }
+.btn.icon { min-width: 2.25rem; padding: 0; font-size: 1.3em; line-height: 1; }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.quiet:hover { color: var(--text); border-color: var(--line); }
+.btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.btn.big { font-size: 1.05rem; min-height: 48px; padding: 0.7em 1.4em; }
+.btn.danger { color: var(--danger); }
+.btn.toggle.on { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+
+.swatch { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 3px; flex: none; }
+
+input[role="switch"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch-ui {
+  position: relative; display: inline-block; flex: none;
+  width: 2.3em; height: 1.3em; border-radius: 999px; background: var(--line);
+  transition: background 0.15s;
+}
+.switch-ui::after {
+  content: ""; position: absolute; top: 0.15em; left: 0.15em;
+  width: 1em; height: 1em; border-radius: 50%; background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.15s;
+}
+input[role="switch"]:checked + .switch-ui { background: var(--ink); }
+input[role="switch"]:checked + .switch-ui::after { transform: translateX(1em); }
+input[role="switch"]:focus-visible + .switch-ui { outline: 2px solid var(--ink); outline-offset: 2px; }
+.switch-list { display: flex; flex-direction: column; }
+.switch-row {
+  position: relative; display: flex; align-items: center; gap: 0.6em;
+  min-height: 44px; cursor: pointer;
+}
+.switch-row + .switch-row { border-top: 1px solid var(--line-soft); }
+.switch-label { flex: 1; }
+.inline-switch { position: relative; display: inline-flex; align-items: center; gap: 0.45em; cursor: pointer; white-space: nowrap; }
+
+/* ---------- connect screen ---------- */
+.connect { min-height: 100dvh; display: grid; place-items: center; padding: 16px; overflow: auto; }
+.connect-card {
+  max-width: 30rem; width: 100%; text-align: center; font-size: max(15px, 1rem);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 2rem 1.5rem;
+}
+.connect-card h1 { font-size: 2em; margin-bottom: 0.4em; }
+.lede { margin: 0 0 1.5em; line-height: 1.5; }
+.fine { color: var(--muted); font-size: 0.9em; }
+.notice { margin: 0 0 1.25em; padding: 0.6em 0.8em; border: 1px solid var(--line); border-radius: 8px; background: var(--we); }
+.connect-card .btn.big { text-decoration: none; }
+.connect-card .fine + .fine { margin-top: 0.6em; }
+
+/* ---------- computer layouts ---------- */
+/* The one column is minmax(0, 1fr), not auto: an auto column grows to the toolbar's width and pushes the whole screen
+   past the window's right edge (the 2026-12-10 report). The toolbar wraps instead. */
+.desk { height: 100vh; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem;
+  padding: 0.45rem 1rem; font-size: max(13px, 0.9rem);
+  border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.bar-left, .bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; min-width: 0; }
+.brand { font-weight: 700; letter-spacing: 0.01em; display: inline-flex; align-items: center; gap: 0.45rem; color: inherit; text-decoration: none; white-space: nowrap; }
+.mark { width: 1.35em; height: 1.35em; flex: none; display: block; }
+.yearnav { display: flex; align-items: center; gap: 0.2rem; }
+.year { font-size: 1.45em; min-width: 3.2em; text-align: center; white-space: nowrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 0.35em 0.8em; cursor: pointer; white-space: nowrap; min-height: 2.1rem; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--ink); color: var(--on-ink); }
+.swatches { display: inline-flex; gap: 2px; }
+.swatches .swatch { width: 0.6em; height: 0.9em; border-radius: 2px; }
+.swatches .swatch.off { opacity: 0.25; }
+.calmenu-wrap { position: relative; }
+.calmenu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 16rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 0.25rem 0.9rem; box-shadow: var(--shadow);
+}
+/* Room for the longest text it ever shows ("Updated 59 min ago", "Loading events", "Couldn't update"), so the words changing never moves the controls beside it. A new, longer status text needs this width raised with it (the zero-shift tests in narrow-window.spec.ts cover a refresh that works and one that fails). */
+.updated { color: var(--muted); font-size: 0.92em; white-space: nowrap; min-width: 11em; }
+.bar .updated { text-align: right; }
+/* The laptop header is tight: the mark always, the name only where the width allows. */
+.laptop .brand .wordmark { display: none; }
+@media (min-width: 1565px) { .laptop .brand .wordmark { display: inline; } }
+/* The "More" menu under its button at every computer width: the two layout settings, Horizontal or Vertical and
+   Weekdays or Dates, below 1565 px (App.tsx, wideBar) the single-day switch, the update status and Pro, and last Disconnect. */
+.more-btn { position: relative; }
+.dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+.more-menu { display: none; flex-direction: column; }
+.more-menu.open { display: flex; }
+.more-menu .seg { margin-top: 0.6rem; }
+.more-menu .seg button { flex: 1; }
+.more-menu .inline-switch { flex-direction: row-reverse; justify-content: space-between; min-height: 44px; border-bottom: 1px solid var(--line-soft); }
+.bar .more-menu .updated { text-align: left; min-width: 0; padding: 0.7em 0; }
+.more-menu .btn.quiet { justify-content: flex-start; min-height: 44px; padding: 0; }
+/* The toolbar's own sizes tighten so it stays on one line down to the phone layout at 700 px. */
+@media (max-width: 1023px) {
+  .bar { font-size: 12px; padding-inline: 0.5rem; }
+  .bar, .bar-left, .bar-right { column-gap: 0.5rem; }
+  .bar .year { font-size: 1.1em; min-width: 0; }
+  .bar .btn.icon { min-width: 2rem; }
+  .bar .seg button { padding-inline: 0.4em; }
+  .bar .calmenu-btn { padding-inline: 0.6em; }
+}
+@media (max-width: 819px) { .swatches { display: none; } }
+
+.main { min-height: 0; padding: 0.4rem 0.75rem 0.6rem; }
+.grid { position: relative; height: 100%; display: flex; flex-direction: column; border-top: 1px solid var(--line); overflow-x: auto; overflow-y: auto; }
+.probe-lane, .probe-head { position: absolute; visibility: hidden; pointer-events: none; width: 1px; }
+.probe-lane { height: var(--lane); }
+.probe-head { height: var(--head); }
+.colhead { flex: none; position: sticky; top: 0; z-index: 3; min-width: calc(var(--mlabel) + var(--cols) * var(--colmin)); background: var(--bg); display: grid; grid-template-columns: var(--mlabel) minmax(0, 1fr); font-size: var(--small); color: var(--muted); }
+.colhead-days { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); text-align: center; padding: 0.15rem 0; }
+.colhead-days .we { font-weight: 700; color: var(--text); }
+/* The row's height comes only from the screen, never from its blocks: an explicit minmax(0, 1fr) track, so lanes that do not fit can never stretch the row. */
+/* A month row is never shorter than the day-number line, one event lane and the "+N more" line (and its bottom rule),
+   so a busy row always shows one real bar and its marker with no overlap on the numbers. When twelve of these do not
+   fit the window, the grid scrolls and the weekday header stays pinned. */
+.row { flex: 1 0 0; min-width: calc(var(--mlabel) + var(--cols) * var(--colmin)); min-height: calc(var(--head) + var(--lane) * 2 + 2px); display: grid; grid-template-columns: var(--mlabel) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.colhead > :first-child, .mlabel { position: sticky; left: 0; z-index: 2; background: var(--bg); }
+.mlabel { display: flex; flex-direction: column; justify-content: center; padding-right: 0.5rem; text-align: right; }
+.mname { font-weight: 700; font-size: max(13px, 1rem); }
+.myear { font-size: var(--small); color: var(--muted); font-weight: 500; }
+.days {
+  position: relative; min-height: 0; height: 100%; overflow: hidden;
+  display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: var(--head) repeat(var(--lanes), var(--lane)) minmax(0, 1fr);
+  border-right: 1px solid var(--line);
+}
+.cell {
+  grid-row: 1 / -1; border-left: 1px solid var(--line-soft);
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 2px;
+  padding: 0.15rem 0.25rem 0; font-size: var(--small); color: var(--muted); min-width: 0; overflow: hidden;
+}
+.cell .dnum { color: var(--text); font-weight: 600; line-height: 1.35; }
+.cell .wd { line-height: 1.35; }
+.cell.we { background: var(--we); }
+.cell.none { background: repeating-linear-gradient(135deg, transparent 0 5px, var(--none) 5px 6px); }
+.cell.today { box-shadow: inset 0 0 0 2px var(--ink); }
+.cell.today .dnum { background: var(--ink); color: var(--on-ink); border-radius: 999px; padding: 0 0.35em; }
+.dense { --lane: calc(var(--blockfont) * 1.4 + 2px); --head: 15px; }
+.dense .cell { padding: 0.05rem 0.15rem 0; }
+.dense .cell .wd { opacity: 0.8; }
+
+.block {
+  z-index: 1; min-width: 0; margin: 1px 1px; border: 0; border-radius: 4px; padding: 0 0.4em;
+  background: var(--c); color: var(--fg); font-size: var(--blockfont); font-weight: 550;
+  text-align: left; cursor: pointer; overflow: hidden; display: flex; align-items: center;
+}
+.btitle { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.block.ca { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 0.7em; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%); }
+.block.cb { border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: 0.75em; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 6px 50%); }
+.block.ca.cb { clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%, 6px 50%); }
+.block.single { border-radius: 999px; margin: 2px 3px; }
+.block:hover, .cols .ph-block:hover { filter: brightness(1.08) saturate(1.05); }
+.block:focus-visible { clip-path: none; outline: 2px solid var(--ink); outline-offset: 1px; z-index: 2; }
+.more {
+  z-index: 1; white-space: nowrap; overflow: hidden; margin: 1px; padding: 0; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--surface); color: var(--text); font-size: var(--small); font-weight: 600; cursor: pointer; min-width: 0;
+}
+
+/* ---------- detail card, modals ---------- */
+.card {
+  position: fixed; z-index: 50; min-width: 15rem; max-width: 24rem;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+  padding: 0.75rem 1rem; font-size: max(14px, 0.95rem); line-height: 1.4; box-shadow: var(--shadow); pointer-events: none;
+}
+.card.pinned { pointer-events: auto; padding-right: 2.4rem; }
+.card-title { font-weight: 650; }
+.card-dates { margin-top: 0.15em; }
+.card-meta { display: flex; align-items: center; gap: 0.4em; margin-top: 0.3em; color: var(--muted); }
+.card-x { position: absolute; top: 0.35rem; right: 0.35rem; width: 2rem; height: 2rem; border: 0; background: transparent; font-size: 1.3em; cursor: pointer; color: var(--muted); border-radius: 6px; }
+.card-list { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+.card-row { display: flex; align-items: center; gap: 0.5em; width: 100%; min-height: 40px; border: 0; background: transparent; text-align: left; cursor: pointer; border-radius: 6px; padding: 0 0.25em; }
+.card-row:hover { background: var(--we); }
+.card-row-title { flex: 1; }
+.card-row-len { color: var(--muted); }
+.modal-wrap { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.35); display: grid; place-items: center; padding: 16px; }
+.modal {
+  width: min(34rem, 100%); max-height: calc(100dvh - 32px); overflow: auto;
+  background: var(--surface); border-radius: 14px; padding: 1.25rem 1.5rem; font-size: max(14px, 0.95rem); line-height: 1.45; box-shadow: var(--shadow);
+}
+.modal h2 { font-size: 1.2em; margin-bottom: 0.5rem; }
+.sheet-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; flex-wrap: wrap; }
+.sheet-actions.start { justify-content: flex-start; }
+/* With no connection: a full-width line at the foot of the header, so the year below keeps all its room. */
+.offline-note { flex-basis: 100%; margin: 0; font-size: 0.92em; color: var(--muted); }
+.toast {
+  position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); bottom: 1.25rem; max-width: calc(100% - 32px);
+  background: var(--ink); color: var(--on-ink); padding: 0.6rem 1rem; border-radius: 10px; box-shadow: var(--shadow); font-size: max(14px, 0.95rem);
+}
+.ph .toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
+
+/* ---------- phone ---------- */
+@media (max-width: 699px) {
+  html { font-size: 14px; }
+}
+.ph {
+  height: 100vh; height: 100dvh; width: 100%; overflow: hidden;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); --ph-mhead: 26px;
+}
+.ph-top { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; padding: 8px 12px 4px; gap: 4px 8px; }
+.ph-year { font-size: 20px; margin-right: auto; }
+.ph-brand { align-self: center; display: block; }
+.ph-brand .mark { width: 22px; height: 22px; }
+/* A day row is never shorter than one line of event text plus the chip's margins and top padding, measured in the
+   chips' own line height (1lh), so it grows with the reader's font scale or minimum font size. When 31 such rows do
+   not fit, the days scroll vertically instead of clipping the text. */
+.ph-body { min-height: 0; display: grid; grid-template-columns: 22px minmax(0, 1fr); padding-right: 4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
+.ph-gutter, .ph-scroll { font-size: var(--f, 10.5px); line-height: 1.15; min-height: calc(var(--ph-mhead) + var(--days) * (1lh + 4px)); }
+.ph-gutter > *, .ph-month { line-height: normal; }
+.ph-gutter { display: grid; grid-template-rows: var(--ph-mhead) minmax(0, 1fr); }
+.ph-gutter-days { display: grid; grid-template-rows: repeat(var(--days), minmax(0, 1fr)); font-size: var(--fs, 10px); color: var(--muted); text-align: right; padding-right: 3px; }
+.ph-gutter-days span { display: flex; align-items: center; justify-content: flex-end; }
+.ph-scroll {
+  min-width: 0; display: flex; overflow-x: auto; overflow-y: hidden;
+  scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none;
+}
+.ph-scroll::-webkit-scrollbar { display: none; }
+/* `--vis` months share the width (3 on the phone, 12 on a computer), none narrower than `--monthmin`; past that they scroll. */
+.ph-month { flex: 0 0 max(var(--monthmin) * 1px, 100% / var(--vis)); min-width: 0; scroll-snap-align: start; display: grid; grid-template-rows: var(--ph-mhead) minmax(0, 1fr); border-left: 1px solid var(--line); }
+.ph-mhead { height: var(--ph-mhead); display: flex; align-items: center; gap: 4px; padding-left: 6px; font-size: 14px; font-weight: 700; }
+.ph-mhead .myear { font-size: 11px; }
+.ph-days {
+  min-height: 0; display: grid; grid-template-rows: repeat(var(--days), minmax(0, 1fr));
+  grid-template-columns: var(--wdw, 13px) repeat(var(--lanecols), minmax(0, 1fr)); border-bottom: 1px solid var(--line);
+}
+.ph-cell { grid-column: 1 / -1; border-top: 1px solid var(--line-soft); display: flex; align-items: center; min-height: 0; }
+.ph-cell .wd { width: var(--wdw, 13px); text-align: center; font-size: var(--fs, 10px); color: var(--muted); }
+.ph-cell.we { background: var(--we); }
+.ph-cell.today { box-shadow: inset 0 0 0 2px var(--ink); }
+.ph-cell.today .wd { color: var(--text); font-weight: 700; }
+.ph-block {
+  z-index: 1; min-width: 0; min-height: 0; margin: 1px; border: 0; border-radius: 4px; padding: 2px 3px 0;
+  background: var(--c); color: var(--fg); font-size: var(--f, 10.5px); font-weight: 600; line-height: 1.15;
+  text-align: left; display: flex; align-items: flex-start; overflow: hidden; cursor: pointer;
+}
+/* Whole lines only: a line that does not fit is left out, never cut through. */
+.ph-block .btitle { white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; overflow: hidden; text-overflow: clip; max-height: 100%; max-height: round(down, 100% + 0.5px, 1lh); }
+.ph-block.ca { padding-bottom: 2px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), 50% 100%, 0 calc(100% - 5px)); }
+.ph-block.cb { border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 6px; clip-path: polygon(0 0, 50% 5px, 100% 0, 100% 100%, 0 100%); }
+.ph-block.ca.cb { clip-path: polygon(0 0, 50% 5px, 100% 0, 100% calc(100% - 5px), 50% 100%, 0 calc(100% - 5px)); }
+.ph-block:focus-visible { clip-path: none; outline: 2px solid var(--ink); outline-offset: 0; z-index: 2; }
+.ph-more { z-index: 1; margin: 1px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 10px; font-weight: 700; min-width: 0; min-height: 0; }
+/* Months as columns on a computer: the phone's columns, twelve across, with the computer's type, which scales with the
+   window as the rows' does. Below twelve columns of --monthmin the whole body scrolls sideways, freely and with a
+   scrollbar, and the day numbers stay pinned at the left: one scroller, so its scrollbar never shifts the days against them. */
+.cols { position: relative; --ph-mhead: calc(var(--head) + 0.4rem); --wdw: 1.4em; --f: var(--blockfont); --fs: var(--small); height: 100%; overflow: auto; grid-template-columns: 1.9rem minmax(0, 1fr); border-top: 1px solid var(--line); }
+.cols .ph-scroll { overflow: visible; } /* not a scroller here, so the snap and hidden scrollbar above do nothing */
+/* The month names stay at the top when a short window scrolls the days, as the rows' weekday header does; the gutter's
+   corner sits above them, so nothing shows through it scrolled either way. */
+.cols .ph-gutter { position: sticky; left: 0; z-index: 3; background: var(--bg); }
+.cols .ph-mhead { font-size: max(13px, 1rem); position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.ph-bar { border-top: 1px solid var(--line); background: var(--surface); padding: 4px 8px calc(6px + env(safe-area-inset-bottom)); }
+.strip { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); touch-action: none; margin-bottom: 4px; }
+.strip-m { min-height: 44px; border: 0; background: transparent; color: var(--muted); font-size: 11px; letter-spacing: -0.02em; cursor: pointer; padding: 0; }
+.strip-m.in { background: var(--we); color: var(--text); font-weight: 700; }
+.strip-m.in:first-child, .strip-m:not(.in) + .strip-m.in { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
+.strip-m.in:has(+ .strip-m:not(.in)), .strip-m.in:last-child { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
+.ph-controls { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.ph-controls .btn { min-height: 44px; min-width: 44px; font-size: 13.5px; padding: 0 7px; }
+.ph-controls .btn.icon { font-size: 22px; }
+.ph-ylabel { flex: 1; min-width: 0; overflow: hidden; text-align: center; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.sheet-wrap { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.35); display: flex; align-items: flex-end; }
+.sheet {
+  width: 100%; max-height: 82dvh; overflow: auto; background: var(--surface);
+  border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); font-size: 15px; line-height: 1.4;
+}
+.sheet h2 { font-size: 17px; margin-bottom: 8px; }
+.sheet-close { width: 100%; min-height: 44px; margin-top: 12px; }
+.sheet-note { color: var(--muted); font-size: 14px; }
+.sheet .sheet-actions .btn { min-height: 44px; flex: 1; }
+a.btn { text-decoration: none; }
+.sheet a.btn, .sheet p .btn { min-height: 44px; }
+.sheet .card-title { font-size: 17px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+
+/* ---------- the Pro question ---------- */
+.poll { display: grid; gap: 0.5rem; margin: 0.75rem 0; }
+.poll .btn { white-space: normal; text-align: left; justify-content: flex-start; min-height: 44px; padding: 0.45em 0.8em; }

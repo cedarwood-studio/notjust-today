@@ -1,0 +1,38 @@
+name: Performance soak
+# The always-open soak (tests/perf/soak.perf.ts, docs/performance.md): hours of refreshes, year changes,
+# layout switches and hide-and-show cycles on a heavy made-up account, driven by a fake clock, with
+# budgets on heap growth, DOM nodes, listeners and stored events. Too slow for every push, so it runs
+# nightly and from the Actions tab ("Run workflow").
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * *"
+permissions:
+  contents: read
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build && npm run size
+      - run: npx playwright install --with-deps chromium
+      - run: npm run perf:soak
+        env:
+          CI: "1"
+          PERF_LABEL: ci
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-results
+          path: |
+            perf-results
+            test-results
+          retention-days: 30

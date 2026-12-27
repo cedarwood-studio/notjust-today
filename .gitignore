@@ -1,0 +1,11 @@
+node_modules
+dist
+*.log
+.wrangler
+.dev.vars*
+test-results
+playwright-report
+out
+perf-results
+wrangler.sandbox.jsonc
+wrangler.sandbox.generated.json

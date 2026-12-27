@@ -1,0 +1,17 @@
+# Weekly update pull requests for the npm packages and the pinned GitHub Actions. Security updates come as soon as
+# GitHub publishes an advisory, once Dependabot security updates are on in the repository's settings.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      development-tools:
+        dependency-type: development
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

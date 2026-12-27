@@ -1,0 +1,9 @@
+name = "settle"
+defaultTargets = ["Settle"]
+
+[[lean_lib]]
+name = "Settle"
+
+[[lean_exe]]
+name = "gen"
+root = "Gen"
