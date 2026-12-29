@@ -2,6 +2,19 @@
 
 All notable changes to this project are written here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The daily sweep runs inside the Worker: a cron trigger (hosted copy only; a copy of your own adds one) compares Stripe's completed checkouts on the preorder's link with the store and repairs what the webhook missed through the same `settle()` the webhook uses. Bounded per run, held by a deletion request, and one log line per run (`sweep.clean`, `sweep.mismatch`, `sweep.failed`).
+- An optional dead-man hook, `SWEEP_HEARTBEAT_URL`: one `GET` after each run, with `/fail` after a failed one.
+
+### Changed
+
+- Every Stripe request names its API version (`Stripe-Version: 2025-08-27.basil`).
+- `pro:records reconcile` exits 3 when it finds anything missing or extra; `pro:records delete` holds the sweep and waits 90 seconds before it writes.
+- `unhandled`, `store.write_refused`, `pro.paid_unlinked` and the webhook's 503 answers log at error level, so Cloudflare's error detection sees them; the hosted copy turns that detection on.
+
 ## [0.1.0] - 2026-12-27
 
 ### Added

@@ -11,7 +11,8 @@
 // is read or set, there is no same-origin check (Stripe isn't a browser), and the per-address limits don't apply: Stripe
 // sends from shared addresses, and an unsigned request costs one HMAC and no store or Stripe call.
 //
-// Logs: `stripe.webhook` with the event type and an outcome word, nothing else; a refused signature logs
+// Logs: `stripe.webhook` with the event type and an outcome word, nothing else (at error level when the answer is a 503,
+// unconfigured included); a refused signature logs
 // `stripe.webhook_refused` with a reason word, at most five lines a minute per Worker instance. Never an id, a
 // fingerprint, an address or a body.
 
@@ -41,7 +42,9 @@ type Json = Record<string, unknown>;
 const obj = (v: unknown): Json | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : null);
 
 const answer = (status: number, type: string, outcome: Outcome | "ignored" | "unconfigured" | "malformed") => {
-  log(status >= 500 ? "warn" : "info", "stripe.webhook", { type, outcome });
+  // A 503 is an error (Cloudflare's error detection, Workers Issues, sees only error lines): Stripe will retry, and if it
+  // keeps failing a payment goes unrecorded until the sweep. A 400 is a stranger's or a bad body: info, as before.
+  log(status >= 500 ? "error" : "info", "stripe.webhook", { type, outcome });
   return json({ received: status < 300 }, status, status === 503 ? { "retry-after": "60" } : {});
 };
 
@@ -53,7 +56,7 @@ export async function stripeWebhook(req: Request, env: Env, f: Fetch = fetch): P
   const secret = typeof env.STRIPE_WEBHOOK_SECRET === "string" ? env.STRIPE_WEBHOOK_SECRET.trim() : "";
   // Fail closed: nothing can be trusted without the secret, and Stripe retries until it is set.
   if (!secret) {
-    logThrottled("stripe.webhook unconfigured", "warn", "stripe.webhook", { type: "unknown", outcome: "unconfigured" });
+    logThrottled("stripe.webhook unconfigured", "error", "stripe.webhook", { type: "unknown", outcome: "unconfigured" });
     return json({ received: false }, 503, { "retry-after": "60" });
   }
   const header = req.headers.get("stripe-signature");

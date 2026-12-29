@@ -10,6 +10,9 @@
 //                                                                          minutes while its buyer uses the app
 //   GET /v1/checkout/sessions?payment_intent=<pi>&limit=10                 a refund or dispute webhook: which checkout
 //   GET /v1/payment_intents/<pi>?expand[]=latest_charge                    the refund check's fallback, once a day per record
+//   GET /v1/checkout/sessions?payment_link=<link>&status=complete&limit=100&expand[]=data.payment_intent.latest_charge
+//                                                                          the daily sweep (sweep.ts): every completed
+//                                                                          checkout on the link, a page of 100 a read
 // and a third, only for a charge Stripe marks `disputed`:
 //   GET /v1/disputes?charge=<ch>&limit=100                                 is any dispute on it lost?
 // The Charge says only that it was disputed (`disputed: true`), never how the dispute ended, so a lost dispute can't be
@@ -31,6 +34,16 @@ import { safeEqual, sha256hex } from "./crypto";
 import { isCheckoutId } from "./poll";
 
 const API = "https://api.stripe.com/v1";
+/**
+ * The Stripe API version every request names (the `Stripe-Version` header), so the shapes read below don't change when
+ * the account's default version does. It is the version the payment path was rehearsed against end to end. To move it:
+ * read Stripe's changelog between the two versions for Checkout Sessions, PaymentIntents, Charges and Disputes (the fields
+ * read here: ids, `object`, `livemode`, `mode`, `status`, `payment_status`, `payment_link`, `client_reference_id`,
+ * `payment_intent.latest_charge`, `refunded`, `amount`, `amount_refunded`, `disputed`, `created`, a list's `data` and
+ * `has_more`), change this one line, and rehearse on a sandbox copy before deploying (docs/handover.md, "The Stripe API
+ * version"). Webhook events are not affected: their shape follows the webhook endpoint's own version.
+ */
+export const STRIPE_API_VERSION = "2025-08-27.basil";
 /** Longest the page or the session check waits for Stripe. */
 export const STRIPE_TIMEOUT_MS = 5000;
 
@@ -92,7 +105,7 @@ async function getJson(s: StripeSettings, path: string, f: Fetch): Promise<{ sta
   // No key: Stripe isn't called, and the answer is the one it would give (401).
   if (!s.key) return { status: 401, body: null };
   try {
-    const res = await f(`${s.base ?? API}${path}`, { method: "GET", headers: { authorization: `Bearer ${s.key}` }, signal: AbortSignal.timeout(STRIPE_TIMEOUT_MS) });
+    const res = await f(`${s.base ?? API}${path}`, { method: "GET", headers: { authorization: `Bearer ${s.key}`, "stripe-version": STRIPE_API_VERSION }, signal: AbortSignal.timeout(STRIPE_TIMEOUT_MS) });
     let body: Json | null = null;
     try {
       body = obj(await res.json());
@@ -201,6 +214,28 @@ export async function checkoutOfPayment(s: StripeSettings, pi: string, f: Fetch 
   if (status !== 200 || !body || body.object !== "list" || !Array.isArray(body.data)) return { kind: "unavailable", status };
   const mine = body.data.map(obj).find((c) => !!c && c.object === "checkout.session" && c.payment_link === s.link && isCheckoutId(c.id));
   return mine ? { kind: "found", id: mine.id as string } : { kind: "none" };
+}
+
+/** A page of the preorder's completed checkouts, as the sweep reads them. */
+export type CheckoutPage = { kind: "page"; data: Json[]; hasMore: boolean } | { kind: "unavailable"; status: number };
+
+/**
+ * One page (up to 100) of the completed Checkout Sessions on this app's Payment Link, newest first, each with its
+ * PaymentIntent and that payment's latest Charge expanded, so a refund shows. `after` is the last id of the page before
+ * (Stripe's own paging; the id stays in memory for the run and is never stored or logged). Anything but a well-formed
+ * list of Checkout Sessions is "unavailable". Covered by the key's Checkout Sessions, PaymentIntents and Charges read.
+ */
+export async function listCheckouts(s: StripeSettings, after: string | null, f: Fetch = fetch): Promise<CheckoutPage> {
+  if (!s.link) return { kind: "unavailable", status: 0 };
+  if (after !== null && !isCheckoutId(after)) return { kind: "unavailable", status: 0 };
+  const q = `payment_link=${encodeURIComponent(s.link)}&status=complete&limit=100&expand[]=data.payment_intent.latest_charge${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
+  const { status, body } = await getJson(s, `/checkout/sessions?${q}`, f);
+  if (status !== 200 || !body || body.object !== "list" || !Array.isArray(body.data) || typeof body.has_more !== "boolean") return { kind: "unavailable", status };
+  const data = body.data.map(obj);
+  if (data.some((d) => !d || d.object !== "checkout.session" || !isCheckoutId(d.id))) return { kind: "unavailable", status };
+  // A page that says more follow but holds none would page forever.
+  if (body.has_more && data.length === 0) return { kind: "unavailable", status };
+  return { kind: "page", data: data as Json[], hasMore: body.has_more };
 }
 
 // ---------- the webhook's signature ----------

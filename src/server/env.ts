@@ -8,6 +8,14 @@ export interface KV {
   delete(key: string): Promise<void>;
 }
 
+/**
+ * Cloudflare's key listing on the same binding, up to 1,000 names a call with their metadata; `cursor` continues it. Only
+ * the scheduled sweep (sweep.ts) lists, so it is kept apart from KV and every other caller works without it.
+ */
+export interface KVListing {
+  list(opts: { prefix: string; cursor?: string; limit?: number }): Promise<{ keys: { name: string; metadata?: unknown }[]; list_complete: boolean; cursor?: string }>;
+}
+
 export interface RateLimiter {
   limit(opts: { key: string }): Promise<{ success: boolean }>;
 }
@@ -35,4 +43,10 @@ export interface Env {
 
 export interface Ctx {
   waitUntil(p: Promise<unknown>): void;
+}
+
+/** What a cron trigger hands the `scheduled` handler (only the time is read). */
+export interface ScheduledController {
+  scheduledTime: number;
+  cron: string;
 }

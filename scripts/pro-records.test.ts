@@ -1,6 +1,7 @@
 // The admin command that writes payment state (scripts/pro-records.ts), run against a fake wrangler: no network.
 import { describe, expect, it } from "vitest";
-import { failureLine, HOSTED_LINK, HOSTED_WORKER, isKeyNotFound, namespaceId, PRODUCTION_NAMESPACE_ID, RECENT_S, runCommand, StoreReadError, type Io } from "./pro-records-lib.ts";
+import { failureLine, HOSTED_LINK, HOSTED_WORKER, isKeyNotFound, MISMATCH_EXIT, namespaceId, PRODUCTION_NAMESPACE_ID, RECENT_S, runCommand, StoreReadError, type Io } from "./pro-records-lib.ts";
+import { HOLD_KEY, HOLD_TTL_S, HOLD_WAIT_S } from "../src/server/reconcile.ts";
 import { sha256hex } from "../src/server/crypto.ts";
 import { GONE_PREFIX, OK_PREFIX, PENDING_PREFIX, PRO_PREFIX, fingerprint, recordPayment, syncCheckout, type AdminKV, type ProRecord } from "../src/server/pro-account.ts";
 import { fileLock, lockPath } from "./pro-records-lock.ts";
@@ -103,6 +104,8 @@ function setup(files: Record<string, string> = {}) {
     files: { readText: (p) => files[p] ?? (p === "none.json" ? '{"data":[],"has_more":false}' : ""), mkdir: () => {}, writePrivate: (p, t) => void written.set(p, t), join: (d, n) => `${d}/${n}` },
     say: (l) => void out.push(l),
     lock: fakeLock(),
+    // A deletion's wait after holding the Worker's sweep, taken at once here (its own test counts it).
+    sleep: async () => {},
     // Stripe read again: by default the same answer the file holds for that id.
     refetch: (id) => {
       const p = JSON.parse(files["s.json"] ?? "null") as unknown;
@@ -621,7 +624,7 @@ describe("scripts/pro-records.ts", () => {
       pend(w, fp, ID_A, hA);
       expect(await runCommand(["delete", fp, ...NO_SESSIONS], io)).toBe(0);
       io.nowS = () => Math.floor(Date.now() / 1000) + 300; // past the two minutes after a delete
-      expect([...w.data.entries()]).toEqual([[`gone:${hA}`, "1"]]);
+      expect([...w.data.entries()]).toEqual([[HOLD_KEY, "1"], [`gone:${hA}`, "1"]]);
       expect(out).toContain("deleted, with the vote and idea under 1 checkout id(s)");
       files["s.json"] = stripe(ID_A, { ref: fp });
       w.writes.length = 0;
@@ -639,7 +642,7 @@ describe("scripts/pro-records.ts", () => {
       pend(w, fp, ID_B, hB);
       expect(await runCommand(["delete", fp, ...NO_SESSIONS], io)).toBe(0);
       io.nowS = () => Math.floor(Date.now() / 1000) + 300; // past the two minutes after a delete
-      expect([...w.data.keys()].sort()).toEqual([`gone:${hA}`, `gone:${hB}`].sort());
+      expect([...w.data.keys()].sort()).toEqual([HOLD_KEY, `gone:${hA}`, `gone:${hB}`].sort());
     });
 
     it("delete by checkout id removes the pending record that holds it", async () => {
@@ -650,7 +653,7 @@ describe("scripts/pro-records.ts", () => {
       pend(w, other, ID_B, await sha256hex(ID_B));
       expect(await runCommand(["delete", ID_A], io)).toBe(0);
       io.nowS = () => Math.floor(Date.now() / 1000) + 300; // past the two minutes after a delete
-      expect([...w.data.keys()].sort()).toEqual([`gone:${await sha256hex(ID_A)}`, PENDING_PREFIX + other].sort());
+      expect([...w.data.keys()].sort()).toEqual([HOLD_KEY, `gone:${await sha256hex(ID_A)}`, PENDING_PREFIX + other].sort());
     });
   });
 
@@ -667,7 +670,7 @@ describe("scripts/pro-records.ts", () => {
     expect(await runCommand(["delete", fp, ...NO_SESSIONS], io)).toBe(0);
     io.nowS = () => Math.floor(Date.now() / 1000) + 300; // past the two minutes after a delete
     // Only the tombstones are left: the bare hash, nothing else.
-    expect([...w.data.entries()].sort()).toEqual([[`gone:${hA}`, "1"], [`gone:${hB}`, "1"]].sort());
+    expect([...w.data.entries()].sort()).toEqual([[HOLD_KEY, "1"], [`gone:${hA}`, "1"], [`gone:${hB}`, "1"]].sort());
     expect(out).toContain("deleted, with the vote and idea under 2 checkout id(s)");
     w.data.clear();
     w.data.set(PAID_POLL_PREFIX + hA, "ical");
@@ -675,7 +678,7 @@ describe("scripts/pro-records.ts", () => {
     w.data.set(PAID_POLL_PREFIX + hB, "ical");
     expect(await runCommand(["delete", ID_A], io)).toBe(0);
     io.nowS = () => Math.floor(Date.now() / 1000) + 300; // past the two minutes after a delete
-    expect([...w.data.keys()].sort()).toEqual([`gone:${hA}`, PAID_POLL_PREFIX + hB].sort());
+    expect([...w.data.keys()].sort()).toEqual([HOLD_KEY, `gone:${hA}`, PAID_POLL_PREFIX + hB].sort());
   });
 
   describe("delete by fingerprint against Stripe's listing", () => {
@@ -715,7 +718,7 @@ describe("scripts/pro-records.ts", () => {
       seed(w, fp, { s: "paid", ids: [{ h: hA, m: "live" }, { h: hG, m: "live" }, { h: await sha256hex(idF), m: "live" }] });
       expect(await runCommand(args(fp), io)).toBe(0);
       io.nowS = () => Math.floor(Date.now() / 1000) + 300; // past the two minutes after a delete
-      expect([...w.data.keys()].sort()).toEqual([`gone:${hA}`, `gone:${await sha256hex(ID_B)}`, `gone:${await sha256hex(idC)}`].sort());
+      expect([...w.data.keys()].sort()).toEqual([HOLD_KEY, `gone:${hA}`, `gone:${await sha256hex(ID_B)}`, `gone:${await sha256hex(idC)}`].sort());
       expect(out[0]).toBe("Stripe's listing: 7 checkout(s), the newest opened 2025-12-17T19:41:40.000Z. It must have been read just now.");
       expect(out).toContain("deleted, with the vote and idea under 3 checkout id(s)");
       expect(out).toContain(`a bank payment still clearing got a tombstone, so it will never be recorded: refund it in Stripe if it clears: ${idC}`);
@@ -757,7 +760,7 @@ describe("scripts/pro-records.ts", () => {
       await expect(runCommand(args(fp, "--unlisted-ok", "yes"), io)).rejects.toThrow(/hash prefixes/);
       expect(w.writes).toEqual([]);
       expect(await runCommand(args(fp, "--unlisted-ok", `${hA.slice(0, 16)},${hC.slice(0, 16)}`), io)).toBe(0);
-      expect([...w.data.keys()].sort()).toEqual([`gone:${hA}`, `gone:${hC}`].sort());
+      expect([...w.data.keys()].sort()).toEqual([HOLD_KEY, `gone:${hA}`, `gone:${hC}`].sort());
     });
 
     it("a refused delete isn't noted as a deletion, so sync and reconcile aren't held back by it", async () => {
@@ -821,7 +824,7 @@ describe("scripts/pro-records.ts", () => {
       expect(await runCommand(["sync", "s.json", "--link", LINK], io)).toBe(0);
     }
     expect(w.writes).toEqual([]);
-    expect([...w.data.keys()]).toEqual([`gone:${hA}`]);
+    expect([...w.data.keys()]).toEqual([HOLD_KEY, `gone:${hA}`]);
     expect(out).toContain("nothing: deleted on request; taken off 0 other record(s)");
   });
 
@@ -845,7 +848,7 @@ describe("scripts/pro-records.ts", () => {
     fail = false;
     expect(await runCommand(["delete", fp, ...NO_SESSIONS], io)).toBe(0);
     io.nowS = () => Math.floor(Date.now() / 1000) + 300; // past the two minutes after a delete
-    expect([...w.data.keys()]).toEqual([`gone:${hA}`]);
+    expect([...w.data.keys()]).toEqual([HOLD_KEY, `gone:${hA}`]);
   });
 
   it("X1: a refund of one of two payments keeps the record paid while the other confirmed payment stands", async () => {
@@ -1214,7 +1217,7 @@ describe("reconcile (the scheduled pass: Stripe's whole listing against the stor
     const { w, io } = setup({ "s.json": listing(sess(ID_A, { client_reference_id: fp })) });
     const out: string[] = [];
     io.say = (l) => void out.push(l);
-    expect(await runCommand(["reconcile", "s.json", "--link", LINK, "--dry-run"], io)).toBe(0);
+    expect(await runCommand(["reconcile", "s.json", "--link", LINK, "--dry-run"], io)).toBe(MISMATCH_EXIT);
     expect(w.writes).toEqual([]);
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ dryRun: true, missingBefore: 1 });
   });
@@ -1269,14 +1272,14 @@ describe("reconcile (the scheduled pass: Stripe's whole listing against the stor
     const TEST_ID = "cs_test_" + "a".repeat(40);
     const fp = await fingerprint("k", "buyer@example.com");
     const live = setup({ "s.json": listing(sess(ID_A, { client_reference_id: fp })) });
-    expect((await run(live.io, "--namespace-id", LIVE_STORE, "--refetch", "stripe-get")).code).toBe(0);
+    expect((await run(live.io, "--namespace-id", LIVE_STORE, "--refetch", "stripe-get")).code).toBe(MISMATCH_EXIT);
     expect(live.w.calls.filter((c) => c[1] !== "namespace").every((c) => c[c.indexOf("--namespace-id") + 1] === LIVE_STORE)).toBe(true);
     const rehearsal = setup({ "s.json": listing(sess(TEST_ID, { client_reference_id: fp, livemode: false })) });
-    expect((await run(rehearsal.io, "--test-mode", "--namespace-id", SANDBOX_STORE, "--refetch", "stripe-get")).code).toBe(0);
+    expect((await run(rehearsal.io, "--test-mode", "--namespace-id", SANDBOX_STORE, "--refetch", "stripe-get")).code).toBe(MISMATCH_EXIT);
     expect(rehearsal.w.calls.filter((c) => c[1] !== "namespace").every((c) => c[c.indexOf("--namespace-id") + 1] === SANDBOX_STORE)).toBe(true);
     // The optional flags the run adds: --full, and --dry-run (which writes nothing).
     const dry = setup({ "s.json": listing(sess(ID_A, { client_reference_id: fp })) });
-    expect((await run(dry.io, "--namespace-id", LIVE_STORE, "--refetch", "stripe-get", "--full", "--dry-run")).code).toBe(0);
+    expect((await run(dry.io, "--namespace-id", LIVE_STORE, "--refetch", "stripe-get", "--full", "--dry-run")).code).toBe(MISMATCH_EXIT);
     expect(dry.w.writes).toEqual([]);
   });
 });
@@ -1328,7 +1331,7 @@ describe("deletion requests and concurrent runs (review finding 1)", () => {
     expect((io.lock as ReturnType<typeof fakeLock>).last).toBe(t);
     const n = w.writes.length;
     for (const verb of ["sync", "reconcile"]) await expect(runCommand([verb, "s.json", "--link", LINK], io)).rejects.toThrow(/deletion request finished under 120 seconds/);
-    expect(await runCommand(["reconcile", "s.json", "--link", LINK, "--dry-run"], io)).toBe(0);
+    expect(await runCommand(["reconcile", "s.json", "--link", LINK, "--dry-run"], io)).toBe(MISMATCH_EXIT);
     expect(w.writes.length).toBe(n);
     io.nowS = () => t + 121;
     expect(await runCommand(["sync", "s.json", "--link", LINK], io)).toBe(0);
@@ -1346,7 +1349,7 @@ describe("deletion requests and concurrent runs (review finding 1)", () => {
     };
     const out: string[] = [];
     io.say = (l) => void out.push(l);
-    expect(await runCommand(["reconcile", "s.json", "--link", LINK], io)).toBe(0);
+    expect(await runCommand(["reconcile", "s.json", "--link", LINK], io)).toBe(MISMATCH_EXIT);
     expect(w.data.has(PRO_PREFIX + fp)).toBe(false);
     expect(w.writes.filter((x) => x.startsWith("put pro:"))).toEqual([]);
   });
@@ -1582,5 +1585,63 @@ describe("reconcile acts only on what Stripe says now (review findings 3, 6, 8)"
     seed(w, fp, { s: "paid", ids: [{ h: hA, m: "live" }, { h: hB, m: "live", pi: "pi_" + ID_B.slice(-24) }] });
     for (const flags of [[], ["--full"]]) expect(await go(io, ...flags)).toMatchObject({ extra: 0, repaired: 0, unlinked: 2 });
     expect(w.writes).toEqual([]);
+  });
+});
+
+describe("the Worker's daily sweep: the deletion hold and reconcile's exit code", () => {
+  const listingOf = (...data: unknown[]) => JSON.stringify({ object: "list", has_more: false, data });
+  const sessionOf = (id: string, ref: string, status = "complete") => ({
+    id,
+    mode: "payment",
+    livemode: true,
+    status,
+    payment_status: status === "complete" ? "paid" : "unpaid",
+    payment_link: LINK,
+    created: 1_700_000_000,
+    client_reference_id: ref,
+    payment_intent: { id: "pi_" + id.slice(-24), status: "succeeded", latest_charge: { refunded: false, amount_refunded: 0, disputed: false } },
+  });
+
+  it("delete <fingerprint> holds the sweep (sweep:hold, 15 minutes) and waits 90 seconds after its checks and before its first tombstone", async () => {
+    const fp = await fingerprint("k", "buyer@example.com");
+    const { w, io } = setup({ "l.json": listingOf(sessionOf(ID_A, fp)) });
+    const waits: number[] = [];
+    io.sleep = async (ms) => {
+      waits.push(ms);
+      expect(w.writes).toEqual([`put ${HOLD_KEY}`]);
+    };
+    expect(await runCommand(["delete", fp, "--sessions", "l.json", "--link", LINK, "--namespace-id", NS], io)).toBe(0);
+    expect(waits).toEqual([HOLD_WAIT_S * 1000]);
+    expect(w.writes[0]).toBe(`put ${HOLD_KEY}`);
+    expect(w.writes[1]).toBe(`put gone:${await sha256hex(ID_A)}`);
+    const put = w.calls.find((c) => c[2] === "put" && c[3] === HOLD_KEY)!;
+    expect(put[put.indexOf("--ttl") + 1]).toBe(String(HOLD_TTL_S));
+  });
+
+  it("delete <cs_id> holds the sweep too; a dry run and a refused delete hold nothing and don't wait", async () => {
+    const fp = await fingerprint("k", "buyer@example.com");
+    const a = setup();
+    let waited = 0;
+    a.io.sleep = async () => void waited++;
+    expect(await runCommand(["delete", ID_A], a.io)).toBe(0);
+    expect(a.w.writes[0]).toBe(`put ${HOLD_KEY}`);
+    expect(waited).toBe(1);
+
+    const b = setup({ "l.json": listingOf(sessionOf(ID_A, fp, "open")) });
+    b.io.sleep = async () => void waited++;
+    await expect(runCommand(["delete", fp, "--sessions", "l.json", "--link", LINK, "--namespace-id", NS], b.io)).rejects.toThrow();
+    expect(await runCommand(["delete", ID_A, "--dry-run"], b.io)).toBe(0);
+    expect(b.w.writes).toEqual([]);
+    expect(waited).toBe(1);
+  });
+
+  it("reconcile exits 0 when Stripe and the store agree, and 3 when it found anything missing or extra, repaired or not", async () => {
+    const fp = await fingerprint("k", "buyer@example.com");
+    const { io } = setup({ "s.json": listingOf(sessionOf(ID_A, fp)) });
+    io.say = () => {};
+    expect(await runCommand(["reconcile", "s.json", "--link", LINK], io)).toBe(MISMATCH_EXIT);
+    // The run above recorded it: the next one finds them in step.
+    expect(await runCommand(["reconcile", "s.json", "--link", LINK], io)).toBe(0);
+    expect(MISMATCH_EXIT).toBe(3);
   });
 });

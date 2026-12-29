@@ -31,7 +31,15 @@ When the code's behavior changes on purpose, change the model the same way, run 
 
 ## The interleaving model
 
-`tla/Preorder.tla` models Stripe's state per checkout changing over time, the store with reads that can return any value written since the last `Tick` (the staleness window), and each writer as read, decide and write steps that interleave: `settle()` (the webhook, the thanks page and the pending recheck), the daily refund check, a deletion request, and the planned in-Worker sweep with its deletion hold. The file's header lists what it leaves out.
+`tla/Preorder.tla` models Stripe's state per checkout changing over time, the store with reads that can return any value written since the last `Tick` (the staleness window), and each writer as read, decide and write steps that interleave: `settle()` (the webhook, the thanks page and the pending recheck), the daily refund check, a deletion request, and the in-Worker sweep with its deletion hold. The file's header lists what it leaves out.
+
+The sweep is now built (`src/server/sweep.ts`; the model's header still calls it planned). It is modeled as it works: it reads the hold, then calls `settle()`. Three differences from the model, none of which the model's results depend on in the direction that would hide a race, and which a later revision of the model should take in:
+
+- The code reads the hold again before each repair, not only once at the start, and stops repairing when it shows. The model's single read is the weaker case.
+- The model's sweep settles one checkout per run (`SweepFast` bounds a run to one staleness window). A code run settles up to 15, one a little over a second apart, and the deletion waits 90 seconds after writing the hold rather than one window. What `SweepFast` stands for holds per repair, not per run: each repair started after the hold became visible doesn't run, and each one started before has finished within the wait.
+- The admin `delete` writes the hold after its checks and its read of the record, not before them (so a refused deletion writes nothing). Its tombstones come from Stripe's listing as well as from that read, so a payment the sweep records during the wait still gets one.
+
+The Lean model and its fixture are unchanged: `settle()` decides as before (only one log line's level changed).
 
 `tla/check.sh` runs TLC once per question, each with its own small bounds, and prints whether the property held and, if not, the counterexample as plain steps (`tla/trace.py`). Each run names the result it expects, so the script exits non-zero when a result changes. The first runs are the control: the model must find the race `docs/handover.md` already documents (a refunded payment written back) before a clean result elsewhere means anything.
 

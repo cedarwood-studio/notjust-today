@@ -32,7 +32,7 @@
 //   everything else        the front end's files
 
 import { importKey, open, pkceChallenge, randomId, safeEqual, seal, sha256hex } from "./crypto";
-import type { Ctx, Env, RateLimiter } from "./env";
+import type { Ctx, Env, RateLimiter, ScheduledController } from "./env";
 import { apiError, clearCookie, cookie, deployedCommit, documentPage, json, log, logThrottled, page, readBodyCapped, readCookie, withSecurityHeaders } from "./http";
 import { landingHtml, manifestJson, robotsTxt, siteSettings, sitemapXml, termsHtml } from "./landing";
 import { deleteVote, isCheckoutId, isPaidChoice, readPaidVoteByHash, readVote, WriteRefused, writePaidVoteByHash, writeVote } from "./poll";
@@ -42,6 +42,7 @@ import { checkedLately, dropPending, fingerprint, isFingerprint, isGone, keyChec
 import { checkRefund, stripeSettings, type StripeSettings } from "./stripe";
 import { settle, type Settlement } from "./settle";
 import { guardStore, StoreWriteError } from "./store";
+import { runSweep } from "./sweep";
 import { stripeWebhook } from "./webhook";
 import { APP_NAME } from "../brand";
 import { AccessExpired, ConnectionEnded, ServiceError, type CalendarProvider, type EventsQuery } from "./provider";
@@ -1075,7 +1076,8 @@ export default {
       if (err instanceof StoreWriteError) {
         // Most often a second write to one key inside a second (the store allows one). Nothing is half-done: every writer
         // converges when it runs again, so the answer is "try again in a minute", never "something went wrong".
-        log("warn", "store.write_refused", { route: routeName(path) });
+        // Error level, so Cloudflare's error detection (Workers Issues) sees it: the answer was a 503.
+        log("error", "store.write_refused", { route: routeName(path) });
         res = path.startsWith("/api/") || path === "/stripe/webhook"
           ? apiError(503, "server", "Busy for a moment. Please try again in a minute.", { "retry-after": "60" })
           : page(503, "Busy for a moment", "Please try again in a minute.", { "retry-after": "60" });
@@ -1091,5 +1093,10 @@ export default {
     if (res.status >= 500) log("warn", "response", { route: routeName(new URL(req.url).pathname), status: res.status, ms: Date.now() - started });
     else if (res.status >= 400) logClientError(routeName(new URL(req.url).pathname), res.status);
     return withSecurityHeaders(res, indexablePages.has(res) && siteSettings(env).indexable);
+  },
+
+  /** The cron trigger (the `demo` block of wrangler.jsonc): the daily sweep of the preorder's records (sweep.ts). */
+  async scheduled(_controller: ScheduledController, env: Env, _ctx: Ctx): Promise<void> {
+    await runSweep({ ...env, SESSIONS: guardStore(env.SESSIONS) });
   },
 };

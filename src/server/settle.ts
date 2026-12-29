@@ -80,7 +80,8 @@ async function apply(env: Env, verdict: Verdict, checkoutId: string): Promise<Se
     }
     case "unlinked":
       // Real money linked to no account: each one is a buyer to refund and to buy again from inside the app.
-      log("warn", "pro.paid_unlinked", { status: 200 });
+      // Error level, so Cloudflare's error detection (Workers Issues) raises it: a person has to act on each one.
+      log("error", "pro.paid_unlinked", { status: 200 });
       return done("unlinked");
     case "not_a_preorder":
       return done("nothing");
