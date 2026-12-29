@@ -1077,7 +1077,8 @@ export default {
         // Most often a second write to one key inside a second (the store allows one). Nothing is half-done: every writer
         // converges when it runs again, so the answer is "try again in a minute", never "something went wrong".
         // Error level, so Cloudflare's error detection (Workers Issues) sees it: the answer was a 503.
-        log("error", "store.write_refused", { route: routeName(path) });
+        // Throttled per route (logThrottled: five a minute, then a count), so one person repeating a refused write can't flood it.
+        logThrottled(`store.write_refused ${routeName(path)}`, "error", "store.write_refused", { route: routeName(path) });
         res = path.startsWith("/api/") || path === "/stripe/webhook"
           ? apiError(503, "server", "Busy for a moment. Please try again in a minute.", { "retry-after": "60" })
           : page(503, "Busy for a moment", "Please try again in a minute.", { "retry-after": "60" });

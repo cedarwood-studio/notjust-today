@@ -222,13 +222,15 @@ export type CheckoutPage = { kind: "page"; data: Json[]; hasMore: boolean } | { 
 /**
  * One page (up to 100) of the completed Checkout Sessions on this app's Payment Link, newest first, each with its
  * PaymentIntent and that payment's latest Charge expanded, so a refund shows. `after` is the last id of the page before
- * (Stripe's own paging; the id stays in memory for the run and is never stored or logged). Anything but a well-formed
+ * (Stripe's own paging; the id stays in memory for the run and is never stored or logged). `beforeS`, when given, reads
+ * only checkouts created at or before that time (Stripe's `created[lte]`): where a walk over several days stands. Anything but a well-formed
  * list of Checkout Sessions is "unavailable". Covered by the key's Checkout Sessions, PaymentIntents and Charges read.
  */
-export async function listCheckouts(s: StripeSettings, after: string | null, f: Fetch = fetch): Promise<CheckoutPage> {
+export async function listCheckouts(s: StripeSettings, after: string | null, f: Fetch = fetch, beforeS: number | null = null): Promise<CheckoutPage> {
   if (!s.link) return { kind: "unavailable", status: 0 };
   if (after !== null && !isCheckoutId(after)) return { kind: "unavailable", status: 0 };
-  const q = `payment_link=${encodeURIComponent(s.link)}&status=complete&limit=100&expand[]=data.payment_intent.latest_charge${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
+  if (beforeS !== null && !(Number.isInteger(beforeS) && beforeS > 0)) return { kind: "unavailable", status: 0 };
+  const q = `payment_link=${encodeURIComponent(s.link)}&status=complete&limit=100&expand[]=data.payment_intent.latest_charge${beforeS !== null ? `&created[lte]=${beforeS}` : ""}${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
   const { status, body } = await getJson(s, `/checkout/sessions?${q}`, f);
   if (status !== 200 || !body || body.object !== "list" || !Array.isArray(body.data) || typeof body.has_more !== "boolean") return { kind: "unavailable", status };
   const data = body.data.map(obj);

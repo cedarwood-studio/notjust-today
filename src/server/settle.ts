@@ -24,7 +24,7 @@
 // ran without a Stripe key, is the admin command's `sync` to clear.)
 
 import type { Env } from "./env";
-import { log } from "./http";
+import { logThrottled } from "./http";
 import { dropPending, recordPayment, removePayment, writePending, type ProRecord } from "./pro-account";
 import { StoreWriteError } from "./store";
 import { verifyCheckout, type Fetch, type StripeSettings, type Verdict } from "./stripe";
@@ -81,7 +81,9 @@ async function apply(env: Env, verdict: Verdict, checkoutId: string): Promise<Se
     case "unlinked":
       // Real money linked to no account: each one is a buyer to refund and to buy again from inside the app.
       // Error level, so Cloudflare's error detection (Workers Issues) raises it: a person has to act on each one.
-      log("error", "pro.paid_unlinked", { status: 200 });
+      // Throttled per checkout (the key stays in memory, never in the line), so a buyer reloading the page can't repeat
+      // it without end and one checkout can't hide another's.
+      logThrottled(`pro.paid_unlinked ${checkoutId}`, "error", "pro.paid_unlinked", { status: 200 });
       return done("unlinked");
     case "not_a_preorder":
       return done("nothing");

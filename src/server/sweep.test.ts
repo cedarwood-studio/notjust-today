@@ -8,7 +8,7 @@ import { log } from "./http";
 import { fingerprint, GONE_PREFIX, OK_PREFIX, PENDING_PREFIX, PRO_PREFIX, writePro } from "./pro-account";
 import { HOLD_KEY } from "./reconcile";
 import { checkoutOfPayment, checkRefund, listCheckouts, STRIPE_API_VERSION, stripeSettings, verifyCheckout } from "./stripe";
-import { MAX_PAGES, MAX_REPAIRS, REPAIR_GAP_MS, runSweep } from "./sweep";
+import { COVERAGE_DAYS, CURSOR_KEY, MAX_DISPUTE_CHECKS, MAX_PAGES, MAX_REPAIRS, REPAIR_GAP_MS, runSweep } from "./sweep";
 
 const LINK = "plink_1StubLink0123456789";
 const KEY = "rk_live_stubkey0123456789abcdef";
@@ -72,32 +72,53 @@ function session(n: number, fp: string | null, charge: Record<string, unknown> =
   };
 }
 
-/** A stand-in Stripe over a list of sessions (newest first, as Stripe lists them), and the heartbeat service. */
+/**
+ * A stand-in Stripe over a list of sessions (newest first, as Stripe lists them), and the heartbeat service. Like Stripe,
+ * the list honors `payment_link`, `status`, `created[lte]`, `starting_after` and the expansion: without
+ * `expand[]=data.payment_intent.latest_charge` (or `expand[]=payment_intent.latest_charge` on a single read) the
+ * PaymentIntent comes back as its id only. So a request with a wrong filter or expansion gets a wrong answer here too.
+ */
 function stand(sessions: Session[], o: { listStatus?: number; disputes?: { status: number; body?: unknown }; endlessPages?: boolean } = {}) {
   const calls: { url: string; headers: Headers; method: string }[] = [];
+  const unexpanded = (x: Session): Session => ({ ...x, payment_intent: (x.payment_intent as { id?: string } | null)?.id ?? null });
   const f = async (input: string, init: RequestInit) => {
     const url = new URL(input);
     calls.push({ url: input, headers: new Headers(init.headers), method: init.method ?? "GET" });
     if (input.startsWith(BEAT)) return new Response("OK");
     if (url.host !== "api.stripe.com") throw new Error(`unexpected fetch to ${url.host}`);
+    const q = url.searchParams;
     if (url.pathname === "/v1/checkout/sessions") {
       if (o.listStatus) return Response.json({ error: { message: "no" } }, { status: o.listStatus });
       if (o.endlessPages) return Response.json({ object: "list", has_more: true, data: [session(Math.floor(Math.random() * 1e6), null)] });
-      const after = url.searchParams.get("starting_after");
-      const from = after ? sessions.findIndex((x) => x.id === after) + 1 : 0;
-      const page = sessions.slice(from, from + 100);
-      return Response.json({ object: "list", url: "/v1/checkout/sessions", has_more: from + 100 < sessions.length, data: page });
+      const lte = q.get("created[lte]");
+      const all = sessions.filter(
+        (x) =>
+          (!q.has("payment_link") || x.payment_link === q.get("payment_link")) &&
+          (!q.has("status") || x.status === q.get("status")) &&
+          (lte === null || (x.created as number) <= Number(lte)),
+      );
+      const after = q.get("starting_after");
+      const from = after ? all.findIndex((x) => x.id === after) + 1 : 0;
+      const limit = Number(q.get("limit") ?? 10);
+      const page = all.slice(from, from + limit);
+      const expanded = q.getAll("expand[]").includes("data.payment_intent.latest_charge");
+      return Response.json({ object: "list", url: "/v1/checkout/sessions", has_more: from + limit < all.length, data: expanded ? page : page.map(unexpanded) });
     }
     const one = /^\/v1\/checkout\/sessions\/(.+)$/.exec(url.pathname);
     if (one) {
-      const s = sessions.find((x) => x.id === decodeURIComponent(one[1]));
-      return s ? Response.json(s) : Response.json({ error: { code: "resource_missing" } }, { status: 404 });
+      const x = sessions.find((y) => y.id === decodeURIComponent(one[1]));
+      if (!x) return Response.json({ error: { code: "resource_missing" } }, { status: 404 });
+      return Response.json(q.getAll("expand[]").includes("payment_intent.latest_charge") ? x : unexpanded(x));
     }
     if (url.pathname === "/v1/disputes") return Response.json(o.disputes?.body ?? { error: {} }, { status: o.disputes?.status ?? 403 });
     throw new Error(`unexpected Stripe path ${url.pathname}`);
   };
   return { f, calls, stripeCalls: () => calls.filter((c) => c.url.startsWith("https://api.stripe.com/")), beats: () => calls.filter((c) => c.url.startsWith(BEAT)).map((c) => c.url) };
 }
+
+/** A completed checkout whose bank payment failed: costs nothing to compare, writes nothing. */
+const failedBank = (n: number, created: number): Session =>
+  session(n, null, { created }, { created, payment_status: "unpaid", payment_intent: { id: pi(n), object: "payment_intent", status: "requires_payment_method", latest_charge: null } });
 
 let env: Env & { SESSIONS: ReturnType<typeof memoryKV> };
 let lines: { level: string; event: string; [k: string]: unknown }[];
@@ -217,47 +238,148 @@ describe("the daily sweep", () => {
     expect(await runSweep(env, { fetch: stand(ss).f, ...noSleep })).toMatchObject({ outcome: "mismatch", counts: { missing: 5, repaired: 5, deferred: 0 } });
   });
 
-  it("bounded: Stripe's pages are read 100 at a time, at most MAX_PAGES of them", async () => {
+  it("asks Stripe for this link's completed checkouts only, expanded, 100 at a time; another link's or an open checkout is never read", async () => {
     const ss: Session[] = [];
-    for (let i = 0; i < 150; i++) ss.push(session(i, null, {}, { payment_status: "unpaid", payment_intent: { id: pi(i), object: "payment_intent", status: "requires_payment_method", latest_charge: null } }));
+    for (let i = 0; i < 150; i++) ss.push(failedBank(i, OLD + 1000 - i));
+    ss.push(session(900, null, {}, { payment_link: "plink_1OtherLink000000000" }), session(901, null, {}, { status: "open", payment_status: "unpaid" }));
     const s = stand(ss);
-    expect(await runSweep(env, { fetch: s.f, ...noSleep })).toMatchObject({ outcome: "clean", counts: { sessions: 150, pages: 2 } });
-    expect(new URL(s.stripeCalls()[1].url).searchParams.get("starting_after")).toBe(id(99));
-    const endless = stand([], { endlessPages: true });
-    expect(await runSweep(env, { fetch: endless.f, ...noSleep })).toMatchObject({ outcome: "failed", stage: "bounds" });
-    expect(endless.stripeCalls().length).toBe(MAX_PAGES);
+    expect(await runSweep(env, { fetch: s.f, ...noSleep })).toMatchObject({ outcome: "clean", counts: { sessions: 150, pages: 2, covered: 1 } });
+    const q = new URL(s.stripeCalls()[1].url).searchParams;
+    expect([q.get("payment_link"), q.get("status"), q.get("limit"), q.getAll("expand[]"), q.get("starting_after")]).toEqual([LINK, "complete", "100", ["data.payment_intent.latest_charge"], id(99)]);
   });
 
-  it("past MAX_PAGES the newest checkouts are still repaired, nothing is counted as extra, and the run fails at 'bounds'", async () => {
-    const fp = await fpOf("a@example.com");
-    const ss: Session[] = [session(0, fp)];
-    for (let i = 1; i < MAX_PAGES * 100 + 5; i++) ss.push(session(i, null, {}, { payment_status: "unpaid", payment_intent: { id: pi(i), object: "payment_intent", status: "requires_payment_method", latest_charge: null } }));
-    await record(await fpOf("old@example.com"), 9999);
-    const s = stand(ss);
-    expect(await runSweep(env, { fetch: s.f, ...noSleep })).toMatchObject({ outcome: "failed", stage: "bounds", counts: { pages: MAX_PAGES, missing: 1, repaired: 1, extra: 0 } });
+  it("more than MAX_PAGES of checkouts are walked over several days from a stored time (never an id), quietly, and the walk starts again from the newest", async () => {
+    const n = MAX_PAGES * 100 + 50;
+    const base = OLD + 100_000;
+    const fp = await fpOf("old@example.com");
+    const ss: Session[] = [];
+    for (let i = 0; i < n; i++) ss.push(i === n - 10 ? session(i, fp, { created: base - i }, { created: base - i }) : failedBank(i, base - i));
+    // A record of a payment no listed checkout has: counted as extra only by a run that reads everything.
+    await record(await fpOf("x@example.com"), 99_999);
+    const first = await runSweep(env, { fetch: stand(ss).f, ...noSleep });
+    expect(first).toMatchObject({ outcome: "clean", heartbeat: "sent", counts: { pages: MAX_PAGES, sessions: MAX_PAGES * 100, covered: 0, extra: 0, walkDays: 0 } });
+    expect(sweepLines().map((l) => [l.level, l.event])).toEqual([["info", "sweep.clean"]]);
+    expect(JSON.parse(env.SESSIONS.map.get(CURSOR_KEY)!)).toEqual({ before: base - (MAX_PAGES * 100 - 1), started: expect.any(Number) });
+    expect(env.SESSIONS.map.get(CURSOR_KEY)).not.toContain("cs_");
+
+    lines.length = 0;
+    const s2 = stand(ss);
+    const second = await runSweep(env, { fetch: s2.f, ...noSleep });
+    expect(new URL(s2.stripeCalls()[0].url).searchParams.get("created[lte]")).toBe(String(base - (MAX_PAGES * 100 - 1)));
+    // The old payment the first run didn't reach is repaired now; the walk is through, so its note goes.
+    expect(second).toMatchObject({ outcome: "mismatch", counts: { sessions: 51, missing: 1, repaired: 1, covered: 0, extra: 0 } });
     expect(env.SESSIONS.map.has(PRO_PREFIX + fp)).toBe(true);
+    expect(env.SESSIONS.map.has(CURSOR_KEY)).toBe(false);
+
+    const s3 = stand(ss);
+    await runSweep(env, { fetch: s3.f, ...noSleep });
+    expect(new URL(s3.stripeCalls()[0].url).searchParams.has("created[lte]")).toBe(false);
   });
 
-  it("disputed checkouts are re-read after the real repairs, so they never take the day's budget from them", async () => {
+  it("a walk that hasn't reached the oldest checkout in COVERAGE_DAYS is an error, with the heartbeat's /fail", async () => {
     const ss: Session[] = [];
-    for (let i = 0; i < MAX_REPAIRS; i++) {
+    for (let i = 0; i < MAX_PAGES * 100 + 5; i++) ss.push(failedBank(i, OLD + 100_000 - i));
+    const nowMs = Date.now();
+    env.SESSIONS.map.set(CURSOR_KEY, JSON.stringify({ before: OLD + 100_000, started: Math.floor(nowMs / 1000) - COVERAGE_DAYS * 86400 - 60 }));
+    const s = stand(ss);
+    expect(await runSweep(env, { fetch: s.f, now: () => nowMs, ...noSleep })).toMatchObject({ outcome: "failed", stage: "coverage", counts: { walkDays: COVERAGE_DAYS } });
+    expect(sweepLines()).toEqual([expect.objectContaining({ level: "error", event: "sweep.failed", stage: "coverage" })]);
+    expect(s.beats()).toEqual([`${BEAT}/fail`]);
+  });
+
+  it("20 disputed charges whose disputes were won: no repair budget used, a clean run, ten read a day so all are read in two", async () => {
+    const ss: Session[] = [];
+    for (let i = 0; i < 20; i++) {
+      const fp = await fpOf(`w${i}@example.com`);
+      await record(fp, i);
+      ss.push(session(i, fp, { disputed: true }));
+    }
+    const won = { disputes: { status: 200, body: { object: "list", has_more: false, data: [{ object: "dispute", charge: "x", status: "won" }] } } };
+    const day = 86_400_000;
+    const t0 = Math.floor(Date.now() / day) * day + 3_600_000;
+    const seen = new Set<string>();
+    for (const t of [t0, t0 + day]) {
+      lines.length = 0;
+      const s = stand(ss, won);
+      const r = await runSweep(env, { fetch: s.f, now: () => t, ...noSleep });
+      expect(r).toMatchObject({ outcome: "clean", counts: { disputesChecked: MAX_DISPUTE_CHECKS, disputesDeferred: 20 - MAX_DISPUTE_CHECKS, settled: 0, repaired: 0, deferred: 0 } });
+      for (const c of s.stripeCalls()) if (/\/v1\/checkout\/sessions\/cs_/.test(c.url)) seen.add(new URL(c.url).pathname);
+      expect(byConsole.filter((c) => c.method === "error")).toEqual([]);
+    }
+    expect(seen.size).toBe(20);
+    expect(env.SESSIONS.writes).toEqual([]);
+  });
+
+  it("disputed charges never take the repair budget: a missing payment behind 15 of them is repaired", async () => {
+    const ss: Session[] = [];
+    for (let i = 0; i < 15; i++) {
       const fp = await fpOf(`d${i}@example.com`);
       await record(fp, i);
       ss.push(session(i, fp, { disputed: true }));
     }
     const missing = await fpOf("m@example.com");
     ss.push(session(500, missing));
-    const s = stand(ss, { disputes: { status: 200, body: { object: "list", has_more: false, data: [] } } });
-    const r = await runSweep(env, { fetch: s.f, ...noSleep });
+    const r = await runSweep(env, { fetch: stand(ss, { disputes: { status: 200, body: { object: "list", has_more: false, data: [] } } }).f, ...noSleep });
     expect(env.SESSIONS.map.has(PRO_PREFIX + missing)).toBe(true);
-    expect(r).toMatchObject({ outcome: "failed", stage: "bounds", counts: { repaired: 1, settled: MAX_REPAIRS, deferred: 1 } });
+    expect(r).toMatchObject({ outcome: "mismatch", counts: { repaired: 1, settled: 1, deferred: 0, disputesChecked: MAX_DISPUTE_CHECKS } });
+  });
+
+  it("a key without Disputes read: one line of its own (sweep.disputes_unreadable), the checks stop, nothing removed, not a failed run", async () => {
+    const ss: Session[] = [];
+    for (let i = 0; i < 3; i++) {
+      const fp = await fpOf(`u${i}@example.com`);
+      await record(fp, i);
+      ss.push(session(i, fp, { disputed: true }));
+    }
+    const s = stand(ss, { disputes: { status: 403 } });
+    const r = await runSweep(env, { fetch: s.f, ...noSleep });
+    expect(r).toMatchObject({ outcome: "clean", heartbeat: "sent", counts: { disputesForbidden: 1, disputeUnread: 3, disputesChecked: 1 } });
+    expect(s.stripeCalls().filter((c) => c.url.includes("/v1/disputes")).length).toBe(1);
+    expect(sweepLines().map((l) => [l.level, l.event])).toEqual([
+      ["error", "sweep.disputes_unreadable"],
+      ["info", "sweep.clean"],
+    ]);
+    expect(lines.find((l) => l.event === "sweep.disputes_unreadable")).toEqual({ level: "error", event: "sweep.disputes_unreadable", status: 403, disputed: 3 });
+    expect(env.SESSIONS.writes).toEqual([]);
+    expect(s.beats()).toEqual([BEAT]);
   });
 
   it("the deadline is checked right before each repair, after the wait", async () => {
     let t = Date.now();
     const ss = [session(1, await fpOf("a@example.com")), session(2, await fpOf("b@example.com"))];
     const r = await runSweep(env, { fetch: stand(ss).f, now: () => t, sleep: async () => void (t += 121_000) });
-    expect(r).toMatchObject({ outcome: "failed", stage: "bounds", counts: { settled: 1, deferred: 1 } });
+    expect(r).toMatchObject({ outcome: "failed", stage: "deadline", counts: { settled: 1, deferred: 1 } });
+  });
+
+  it("a deletion whose hold reads as absent (a cached 'not found') while the sweep repairs: the worst case, a deleted payment written back, is taken off by the next run", async () => {
+    const a = await fpOf("deleted@example.com");
+    const b = await fpOf("other@example.com");
+    const hA = await sha256hex(id(2));
+    const inner = env.SESSIONS;
+    // The sweep's location keeps serving "not found" for the hold and the new tombstone (KV caches a miss too).
+    let stale = true;
+    env.SESSIONS = Object.assign(Object.create(inner), {
+      get: async (k: string) => (stale && (k === HOLD_KEY || k.startsWith(GONE_PREFIX)) ? null : inner.get(k)),
+    });
+    const ss = [session(1, b), session(2, a)];
+    // Between the two repairs, the deletion request for A runs: the hold, then the tombstone (its record isn't there yet).
+    const deletion = async () => {
+      inner.map.set(HOLD_KEY, "1");
+      inner.map.set(GONE_PREFIX + hA, "1");
+    };
+    await runSweep(env, { fetch: stand(ss).f, sleep: deletion });
+    // The worst case happened: A was recorded after its deletion.
+    expect(inner.map.has(PRO_PREFIX + a)).toBe(true);
+
+    // The caches catch up (the hold's 15 minutes have passed too): the next run finds it deleted on request and takes it off.
+    stale = false;
+    inner.map.delete(HOLD_KEY);
+    lines.length = 0;
+    const r = await runSweep(env, { fetch: stand(ss).f, ...noSleep });
+    expect(r).toMatchObject({ outcome: "mismatch", counts: { deleted: 1, repaired: 1 } });
+    expect(inner.map.has(PRO_PREFIX + a)).toBe(false);
+    expect(inner.map.has(OK_PREFIX + hA)).toBe(false);
+    expect(inner.map.has(PRO_PREFIX + b)).toBe(true);
   });
 
   it("the store's listing is paged with its cursor", async () => {
@@ -307,18 +429,12 @@ describe("the daily sweep", () => {
     expect(env.SESSIONS.map.has(PENDING_PREFIX + fp)).toBe(false);
   });
 
-  it("a disputed charge is settled so its dispute is read: a lost one comes off; one the key can't read is a failure to look at", async () => {
+  it("a disputed charge is settled so its dispute is read: a lost one comes off", async () => {
     const fp = await fpOf("a@example.com");
     await record(fp, 1);
     const lost = stand([session(1, fp, { disputed: true })], { disputes: { status: 200, body: { object: "list", has_more: false, data: [{ object: "dispute", charge: `ch_Stub${"1".padStart(12, "0")}`, status: "lost" }] } } });
-    expect(await runSweep(env, { fetch: lost.f, ...noSleep })).toMatchObject({ outcome: "mismatch", counts: { settled: 1, repaired: 1 } });
+    expect(await runSweep(env, { fetch: lost.f, ...noSleep })).toMatchObject({ outcome: "mismatch", counts: { disputesChecked: 1, repaired: 1 } });
     expect(env.SESSIONS.map.has(PRO_PREFIX + fp)).toBe(false);
-
-    await record(fp, 1);
-    lines.length = 0;
-    const unreadable = stand([session(1, fp, { disputed: true })], { disputes: { status: 403 } });
-    expect(await runSweep(env, { fetch: unreadable.f, ...noSleep })).toMatchObject({ outcome: "failed", stage: "repair", status: 403, counts: { disputeUnread: 1, unrepaired: 1 } });
-    expect(env.SESSIONS.map.has(PRO_PREFIX + fp)).toBe(true);
   });
 
   it("a deletion's hold: nothing asked, nothing written; a hold that appears mid-run stops the repairs", async () => {

@@ -11,21 +11,24 @@
 // that contradicts itself are left alone and counted, as `reconcile` does.
 //
 // Bounds per run, so a run fits the Workers Free plan's 50 subrequests as well as Paid: at most MAX_PAGES Stripe pages
-// (the newest 1,000 checkouts; past that the run still repairs those, counts nothing as extra, and fails), MAX_REPAIRS repairs (each one Stripe read, two for a disputed charge), each prefix listed in at most
-// MAX_LIST_CALLS calls, repairs at least REPAIR_GAP_MS apart (the store takes one write a second per key, and two repairs
+// (a link with more is walked over several days from a stored time, `sweep:cursor`), MAX_REPAIRS repairs (one Stripe
+// read each), MAX_DISPUTE_CHECKS dispute checks on their own budget (two reads each; a different slice each day), each
+// prefix listed in at most MAX_LIST_CALLS calls, repairs at least REPAIR_GAP_MS apart (the store takes one write a second per key, and two repairs
 // can touch one account's record), and no repair started after RUN_DEADLINE_MS. A run that hits a bound says so loudly
 // and the next day's run carries on (every repair converges, so what was done stays done).
 //
 // A deletion request holds it (`sweep:hold`, reconcile.ts): read at the start and before every repair; while it shows,
-// nothing is repaired.
+// nothing is repaired. It is a timing margin, not a guarantee (the store can serve a cached "not found" for it); a
+// deleted payment written back anyway is taken off by the next run, through its tombstone.
 //
 // Logs, one line per run, counts only (never an id, a fingerprint, an amount or an address):
 //   sweep.clean     info   Stripe and the store agree
 //   sweep.mismatch  error  it found something the webhook and the Worker missed (repaired or not), or a finding that
 //                          needs a person: `missing`, `extra`, `repaired`, `needsSync`, `unlinked` (not yet refunded or
 //                          linked by hand), `refundUnread`, `disputeUnread`
-//   sweep.failed    error  it could not run or could not finish: `stage` (config, store, list, bounds, repair,
-//                          internal) and `status` (Stripe's HTTP status where there was one, else 0)
+//   sweep.failed    error  it could not run or could not finish: `stage` (config, store, list, bounds, deadline,
+//                          repair, coverage, internal) and `status` (Stripe's HTTP status where there was one, else 0)
+//   sweep.disputes_unreadable  error  the key can't read disputes (403): said once a run, the run goes on
 //   sweep.held      info   a deletion request's hold was there: nothing repaired
 //   sweep.off       info   the copy doesn't sell Pro: nothing asked, nothing read
 // Then, when the setting SWEEP_HEARTBEAT_URL is set, one GET to it (with `/fail` appended after a failed run), in the
@@ -41,6 +44,12 @@ import { listCheckouts, stripeSettings, type Fetch } from "./stripe";
 
 export const MAX_PAGES = 10;
 export const MAX_REPAIRS = 15;
+/** Disputed checkouts re-read a run, on their own budget (most find the store already right). */
+export const MAX_DISPUTE_CHECKS = 10;
+/** A walk over more than MAX_PAGES of checkouts that hasn't reached the oldest within this many days is an error. */
+export const COVERAGE_DAYS = 7;
+/** Where a walk over several days stands: a time, never a checkout id. */
+export const CURSOR_KEY = "sweep:cursor";
 export const MAX_LIST_CALLS = 20;
 export const REPAIR_GAP_MS = 1100;
 export const RUN_DEADLINE_MS = 120_000;
@@ -76,10 +85,19 @@ export interface SweepCounts {
   /** Disputed, and the dispute couldn't be read (settle() came back without an answer). */
   disputeUnread: number;
   refundUnread: number;
+  /** 1 when this run read every completed checkout on the link (only then is `extra` counted), else 0. */
+  covered: number;
+  /** Days since a walk over more than one run's worth of checkouts began; 0 when there is none. */
+  walkDays: number;
+  /** Disputed checkouts read again this run, and those left for another day. */
+  disputesChecked: number;
+  disputesDeferred: number;
+  /** 1 when Stripe refused the dispute read (403: the key lacks Disputes read). */
+  disputesForbidden: number;
 }
 
 export type SweepOutcome = "off" | "held" | "clean" | "mismatch" | "failed";
-export type SweepStage = "config" | "store" | "list" | "bounds" | "repair" | "internal";
+export type SweepStage = "config" | "store" | "list" | "bounds" | "deadline" | "repair" | "coverage" | "internal";
 
 export interface SweepResult {
   outcome: SweepOutcome;
@@ -106,7 +124,7 @@ class Stop extends Error {
   }
 }
 
-const zero = (): SweepCounts => ({ sessions: 0, pages: 0, paid: 0, recorded: 0, missing: 0, extra: 0, settled: 0, repaired: 0, unrepaired: 0, needsSync: 0, deferred: 0, unlinked: 0, deleted: 0, recent: 0, clearing: 0, disputeUnread: 0, refundUnread: 0 });
+const zero = (): SweepCounts => ({ sessions: 0, pages: 0, paid: 0, recorded: 0, missing: 0, extra: 0, settled: 0, repaired: 0, unrepaired: 0, needsSync: 0, deferred: 0, unlinked: 0, deleted: 0, recent: 0, clearing: 0, disputeUnread: 0, refundUnread: 0, covered: 0, walkDays: 0, disputesChecked: 0, disputesDeferred: 0, disputesForbidden: 0 });
 
 /** Every key under a prefix, with its metadata, through Cloudflare's paged listing. */
 async function listAll(kv: KV & KVListing, prefix: string): Promise<{ name: string; metadata?: unknown }[]> {
@@ -146,39 +164,64 @@ function ownDiffers(f: Fact, v: StoreView): boolean {
   return own.length > 0 || v.marked.has(f.h) || pendingDone;
 }
 
+/** Where a walk through more than MAX_PAGES of checkouts stands: `before` (epoch seconds) is where the next run starts, `started` when the walk began. */
+interface Cursor {
+  before: number;
+  started: number;
+}
+
+async function readCursor(kv: KV): Promise<Cursor | null> {
+  let raw: string | null;
+  try {
+    raw = await kv.get(CURSOR_KEY);
+  } catch {
+    throw new Stop("store");
+  }
+  if (raw === null) return null;
+  try {
+    const c = JSON.parse(raw) as Cursor;
+    return Number.isInteger(c?.before) && Number.isInteger(c?.started) ? c : null;
+  } catch {
+    return null;
+  }
+}
+
 async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void>, now: () => number): Promise<Omit<SweepResult, "heartbeat">> {
   const started = now();
+  const nowS = Math.floor(started / 1000);
   const s = stripeSettings(env);
   const kv = env.SESSIONS as KV & Partial<KVListing>;
   if (!s || !s.key || !s.link || typeof kv.list !== "function") throw new Stop("config");
   const link = s.link;
   if (await held(kv)) return { outcome: "held", counts: zero() };
 
-  // Every completed checkout on the link, a page of 100 at a time.
+  // The completed checkouts on the link, newest first, a page of 100 at a time, at most MAX_PAGES a run. A link with more
+  // is walked over several days: the run reads MAX_PAGES from where the last one stopped (`sweep:cursor`, a time, never a
+  // checkout id) and the walk starts again from the newest once it reaches the oldest.
+  const cursor = await readCursor(kv);
   const sessions: StripeCheckout[] = [];
   let after: string | null = null;
   let pages = 0;
-  // More than MAX_PAGES: the newest are still compared and repaired (each checkout on its own), the run fails at
-  // "bounds", and nothing is counted as extra, since an older checkout not read may be what a record holds.
   let truncated = false;
   for (;;) {
     if (pages >= MAX_PAGES) {
       truncated = true;
       break;
     }
-    const page = await listCheckouts(s, after, f);
+    const page = await listCheckouts(s, after, f, cursor?.before ?? null);
     pages++;
     if (page.kind === "unavailable") throw new Stop("list", page.status);
     for (const d of page.data) {
       const c = d as unknown as StripeCheckout;
       // Stripe filtered by the link and the status: anything else is an answer not to act on.
-      if (refusal(c, link, s.test) || c.status !== "complete") throw new Stop("list", 200);
+      if (refusal(c, link, s.test) || c.status !== "complete" || typeof c.created !== "number") throw new Stop("list", 200);
       sessions.push(c);
     }
     if (!page.hasMore) break;
     after = sessions.at(-1)!.id;
   }
-  const nowS = Math.floor(now() / 1000);
+  // The whole set was read in this one run: only then can a record holding a payment no listed checkout has be counted as extra.
+  const covered = !truncated && cursor === null;
   const facts: Fact[] = [];
   for (const c of sessions) {
     try {
@@ -191,16 +234,14 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
   const lk = kv as KV & KVListing;
   const view = storeView({ gone: await listAll(lk, GONE_PREFIX), ok: await listAll(lk, OK_PREFIX), pend: await listAll(lk, PENDING_PREFIX), pro: await listAll(lk, PRO_PREFIX) });
   const cmp = compare(facts, view);
-  const before = truncated ? { ...cmp, extra: 0 } : cmp;
-  const counts: SweepCounts = { ...zero(), ...factCounts(facts, view), sessions: facts.length, pages, paid: before.paid, recorded: before.recorded, missing: before.missing, extra: before.extra, disputeUnread: 0 };
+  const counts: SweepCounts = { ...zero(), ...factCounts(facts, view), sessions: facts.length, pages, paid: cmp.paid, recorded: cmp.recorded, missing: cmp.missing, extra: covered ? cmp.extra : 0, disputeUnread: 0, covered: covered ? 1 : 0 };
 
-  // What to hand to settle(), and what only the admin command can repair. Disputed checkouts go last: a charge stays
-  // marked disputed after its dispute is won, so they would otherwise take the repair budget every day.
+  // What to hand to settle(), and what only the admin command can repair.
   const todo: Fact[] = [];
   const disputed: Fact[] = [];
   for (const x of facts) {
     if (x.clearing || x.undecided) continue;
-    // Disputed, outcome not in the listing: settle() reads the dispute itself.
+    // Disputed, outcome not in the listing: settle() reads the dispute itself, on a budget of its own (below).
     if (x.unread) {
       if (x.fp !== null) disputed.push(x);
       continue;
@@ -210,45 +251,108 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
     if (x.fp === null || heldElsewhere(x, view)) counts.needsSync++;
     if (x.fp !== null && ownDiffers(x, view)) todo.push(x);
   }
-  todo.push(...disputed);
 
   let lastStatus = 0;
+  let deadline = false;
+  let first = true;
+  /** One settle(), spaced from the one before; false when the run must stop (the deadline, or a deletion's hold). */
+  const settleOne = async (x: Fact): Promise<{ stop: "deadline" | "hold" } | { outcome: string; status: number }> => {
+    if (!first) await sleep(REPAIR_GAP_MS);
+    first = false;
+    if (now() - started > RUN_DEADLINE_MS) return { stop: "deadline" };
+    if (await held(kv)) return { stop: "hold" };
+    try {
+      const r = await settle(env, s, x.s.id, f);
+      return { outcome: r.outcome, status: r.verdict.kind === "unavailable" ? r.verdict.status : 0 };
+    } catch {
+      // A store read that failed inside settle(): nothing more was written for this checkout.
+      return { outcome: "unavailable", status: 0 };
+    }
+  };
+  const wrote = (o: string) => o === "recorded" || o === "removed" || o === "tombstoned" || o === "pending_failed";
+
+  // The repairs: what the comparison found.
   let stoppedBy: "bounds" | "hold" | null = null;
   for (const [i, x] of todo.entries()) {
-    if (i < MAX_REPAIRS && i > 0) await sleep(REPAIR_GAP_MS);
-    // The deadline is checked right before the repair starts, after the wait.
-    if (i >= MAX_REPAIRS || now() - started > RUN_DEADLINE_MS) {
+    if (i >= MAX_REPAIRS) {
       stoppedBy = "bounds";
       counts.deferred = todo.length - i;
       break;
     }
-    if (await held(kv)) {
-      stoppedBy = "hold";
+    const r = await settleOne(x);
+    if ("stop" in r) {
+      stoppedBy = r.stop === "hold" ? "hold" : "bounds";
+      deadline = r.stop === "deadline";
       counts.deferred = todo.length - i;
       break;
     }
     counts.settled++;
-    try {
-      const r = await settle(env, s, x.s.id, f);
+    if (r.outcome === "unavailable") {
+      counts.unrepaired++;
+      lastStatus = r.status;
+    } else if (wrote(r.outcome)) counts.repaired++;
+  }
+
+  // The dispute checks: a charge stays marked disputed after its dispute is won, so most of these find the store already
+  // right. They don't count against the repair budget, and past MAX_DISPUTE_CHECKS a different slice is read each day,
+  // so every one is read within a few days. A key without Disputes read answers 403: the checks stop there, and the run
+  // says so once (`sweep.disputes_unreadable`) instead of failing.
+  if (stoppedBy === null && disputed.length) {
+    const n = Math.min(MAX_DISPUTE_CHECKS, disputed.length);
+    const from = (Math.floor(nowS / 86400) * MAX_DISPUTE_CHECKS) % disputed.length;
+    const slice = Array.from({ length: n }, (_, k) => disputed[(from + k) % disputed.length]);
+    counts.disputesDeferred = disputed.length - n;
+    for (const [i, x] of slice.entries()) {
+      const r = await settleOne(x);
+      if ("stop" in r) {
+        if (r.stop === "hold") stoppedBy = "hold";
+        counts.disputesDeferred += n - i;
+        break;
+      }
+      counts.disputesChecked++;
+      if (r.outcome === "unavailable" && r.status === 403) {
+        counts.disputeUnread = disputed.length;
+        counts.disputesForbidden = 1;
+        break;
+      }
       if (r.outcome === "unavailable") {
         counts.unrepaired++;
-        if (r.verdict.kind === "unavailable") lastStatus = r.verdict.status;
-        if (x.unread) counts.disputeUnread++;
-      } else if (r.outcome === "recorded" || r.outcome === "removed" || r.outcome === "tombstoned" || r.outcome === "pending_failed") counts.repaired++;
-    } catch {
-      // A store read that failed inside settle(): nothing more was written for this checkout.
-      counts.unrepaired++;
-      lastStatus = 0;
+        lastStatus = r.status;
+      } else if (wrote(r.outcome)) counts.repaired++;
     }
   }
 
+  // Where the next run starts: on from the oldest checkout read when the run stopped short of the end; from the newest
+  // once the walk is through. One write a run only while a walk is under way; none for a link that fits one run.
+  let walkDays = 0;
+  if (truncated) {
+    const oldest = sessions.at(-1)!.created as number;
+    // `created[lte]` reads the oldest second again; if a whole run's pages shared it, step past it.
+    const next: Cursor = { before: oldest === cursor?.before ? oldest - 1 : oldest, started: cursor?.started ?? nowS };
+    walkDays = Math.floor((nowS - next.started) / 86400);
+    try {
+      await kv.put(CURSOR_KEY, JSON.stringify(next));
+    } catch {
+      throw new Stop("store");
+    }
+  } else if (cursor) {
+    try {
+      await kv.delete(CURSOR_KEY);
+    } catch {
+      throw new Stop("store");
+    }
+  }
+  counts.walkDays = walkDays;
+
   if (stoppedBy === "hold") return { outcome: "held", counts };
-  if (stoppedBy === "bounds" || truncated) return { outcome: "failed", stage: "bounds", status: 0, counts };
+  if (stoppedBy === "bounds") return { outcome: "failed", stage: deadline ? "deadline" : "bounds", status: 0, counts };
   if (counts.unrepaired) return { outcome: "failed", stage: "repair", status: lastStatus, counts };
+  // A walk across days is ordinary; one that hasn't reached the oldest checkout in COVERAGE_DAYS is not.
+  if (walkDays >= COVERAGE_DAYS) return { outcome: "failed", stage: "coverage", status: 0, counts };
   // A payment with no account reference is a finding until someone acts: a refund, or a link by hand to the buyer's paid
   // record (which every pass keeps, so it no longer counts here).
   const unlinkedOpen = facts.filter((x) => x.standing && x.fp === null && !view.records.some((r) => r.paid && r.hs.includes(x.h16))).length;
-  const found = counts.missing + counts.extra + counts.repaired + counts.needsSync + unlinkedOpen + counts.refundUnread + counts.disputeUnread;
+  const found = counts.missing + counts.extra + counts.repaired + counts.needsSync + unlinkedOpen + counts.refundUnread + (counts.disputesForbidden ? 0 : counts.disputeUnread);
   return { outcome: found ? "mismatch" : "clean", counts };
 }
 
@@ -297,6 +401,8 @@ export async function runSweep(env: Env, o: SweepOptions = {}): Promise<SweepRes
     r = err instanceof Stop ? { outcome: "failed", stage: err.stage, status: err.status } : { outcome: "failed", stage: "internal", status: 0 };
   }
   const counts = r.counts ? { ...r.counts } : {};
+  // A key that can't read disputes: one line of its own, whatever else the run found.
+  if (r.counts?.disputesForbidden) log("error", "sweep.disputes_unreadable", { status: 403, disputed: r.counts.disputeUnread });
   if (r.outcome === "failed") log("error", "sweep.failed", { stage: r.stage, status: r.status ?? 0, ...counts });
   else if (r.outcome === "mismatch") log("error", "sweep.mismatch", counts);
   else if (r.outcome === "held") log("info", "sweep.held", counts);

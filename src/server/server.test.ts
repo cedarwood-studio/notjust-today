@@ -2193,6 +2193,24 @@ describe("Stripe confirms the preorder (STRIPE_READ_KEY, PRO_LINK_ID)", () => {
     }
   });
 
+  it("pro.paid_unlinked is throttled per checkout: a buyer reloading the page can't repeat it without end, and another checkout still logs", async () => {
+    verified();
+    const one = ID.slice(0, -2) + "Q1";
+    const two = ID.slice(0, -2) + "Q2";
+    sessions.set(one, paidSession(one, "", { client_reference_id: null }));
+    sessions.set(two, paidSession(two, "", { client_reference_id: null }));
+    // All inside one minute of the throttle's clock.
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start - (start % 60_000) + 1000);
+    logs.length = 0;
+    for (let i = 0; i < 12; i++) expect((await thanks(one)).status).toBe(200);
+    expect((await thanks(two)).status).toBe(200);
+    clock.mockRestore();
+    const lines = logs.map((l) => JSON.parse(l)).filter((l) => l.event === "pro.paid_unlinked");
+    expect(lines.length).toBe(6);
+    expect(lines.every((l) => l.level === "error" && Object.keys(l).join() === "level,event,status")).toBe(true);
+  });
+
   it("N2: a payment recorded from the thanks page logs one line, with no ids", async () => {
     verified();
     const a = await signIn();
@@ -4267,6 +4285,22 @@ describe("Stripe confirms the preorder (STRIPE_READ_KEY, PRO_LINK_ID)", () => {
       expect(res.headers.get("retry-after")).toBe("60");
       expect(logs.map((l) => JSON.parse(l)).filter((l) => l.event === "store.write_refused")).toEqual([{ level: "error", event: "store.write_refused", route: "/auth/disconnect" }]);
       expect(logs.join("\n")).not.toContain("unhandled");
+    });
+
+    it("store.write_refused is throttled per route: one person repeating a refused write gets at most five lines a minute", async () => {
+      hooked();
+      const a = await signIn();
+      env.SESSIONS.put = env.SESSIONS.delete = async () => {
+        throw new Error("KV PUT failed: 429 Too Many Requests");
+      };
+      vi.setSystemTime(Date.now() + 120_000);
+      logs.length = 0;
+      for (let i = 0; i < 9; i++) {
+        const res = await call("/auth/disconnect", { method: "POST", cookie: a.cookie, headers: { "x-notjust-today": "1", origin: ORIGIN, "sec-fetch-site": "same-origin" } });
+        expect(res.status).toBe(503);
+      }
+      const lines = logs.map((l) => JSON.parse(l)).filter((l) => l.event === "store.write_refused");
+      expect(lines).toEqual(Array(5).fill({ level: "error", event: "store.write_refused", route: "/auth/disconnect" }));
     });
   });
 
