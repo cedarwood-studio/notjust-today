@@ -1614,6 +1614,8 @@ describe("the Worker's daily sweep: the deletion hold and reconcile's exit code"
     expect(waits).toEqual([HOLD_WAIT_S * 1000]);
     expect(w.writes[0]).toBe(`put ${HOLD_KEY}`);
     expect(w.writes[1]).toBe(`put gone:${await sha256hex(ID_A)}`);
+    // Written again at the end, so the hold lasts its full time after the deletion's last write.
+    expect(w.writes.at(-1)).toBe(`put ${HOLD_KEY}`);
     const put = w.calls.find((c) => c[2] === "put" && c[3] === HOLD_KEY)!;
     expect(put[put.indexOf("--ttl") + 1]).toBe(String(HOLD_TTL_S));
   });

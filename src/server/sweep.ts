@@ -11,7 +11,7 @@
 // that contradicts itself are left alone and counted, as `reconcile` does.
 //
 // Bounds per run, so a run fits the Workers Free plan's 50 subrequests as well as Paid: at most MAX_PAGES Stripe pages
-// (1,000 checkouts), MAX_REPAIRS repairs (each one Stripe read, two for a disputed charge), each prefix listed in at most
+// (the newest 1,000 checkouts; past that the run still repairs those, counts nothing as extra, and fails), MAX_REPAIRS repairs (each one Stripe read, two for a disputed charge), each prefix listed in at most
 // MAX_LIST_CALLS calls, repairs at least REPAIR_GAP_MS apart (the store takes one write a second per key, and two repairs
 // can touch one account's record), and no repair started after RUN_DEADLINE_MS. A run that hits a bound says so loudly
 // and the next day's run carries on (every repair converges, so what was done stays done).
@@ -158,8 +158,14 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
   const sessions: StripeCheckout[] = [];
   let after: string | null = null;
   let pages = 0;
+  // More than MAX_PAGES: the newest are still compared and repaired (each checkout on its own), the run fails at
+  // "bounds", and nothing is counted as extra, since an older checkout not read may be what a record holds.
+  let truncated = false;
   for (;;) {
-    if (pages >= MAX_PAGES) throw new Stop("bounds");
+    if (pages >= MAX_PAGES) {
+      truncated = true;
+      break;
+    }
     const page = await listCheckouts(s, after, f);
     pages++;
     if (page.kind === "unavailable") throw new Stop("list", page.status);
@@ -184,16 +190,19 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
 
   const lk = kv as KV & KVListing;
   const view = storeView({ gone: await listAll(lk, GONE_PREFIX), ok: await listAll(lk, OK_PREFIX), pend: await listAll(lk, PENDING_PREFIX), pro: await listAll(lk, PRO_PREFIX) });
-  const before = compare(facts, view);
+  const cmp = compare(facts, view);
+  const before = truncated ? { ...cmp, extra: 0 } : cmp;
   const counts: SweepCounts = { ...zero(), ...factCounts(facts, view), sessions: facts.length, pages, paid: before.paid, recorded: before.recorded, missing: before.missing, extra: before.extra, disputeUnread: 0 };
 
-  // What to hand to settle(), and what only the admin command can repair.
+  // What to hand to settle(), and what only the admin command can repair. Disputed checkouts go last: a charge stays
+  // marked disputed after its dispute is won, so they would otherwise take the repair budget every day.
   const todo: Fact[] = [];
+  const disputed: Fact[] = [];
   for (const x of facts) {
     if (x.clearing || x.undecided) continue;
-    // Disputed, outcome not in the listing: settle() reads the dispute itself. Rare, so it costs little.
+    // Disputed, outcome not in the listing: settle() reads the dispute itself.
     if (x.unread) {
-      if (x.fp !== null) todo.push(x);
+      if (x.fp !== null) disputed.push(x);
       continue;
     }
     if (!differs(x, view)) continue;
@@ -201,16 +210,18 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
     if (x.fp === null || heldElsewhere(x, view)) counts.needsSync++;
     if (x.fp !== null && ownDiffers(x, view)) todo.push(x);
   }
+  todo.push(...disputed);
 
   let lastStatus = 0;
   let stoppedBy: "bounds" | "hold" | null = null;
   for (const [i, x] of todo.entries()) {
+    if (i < MAX_REPAIRS && i > 0) await sleep(REPAIR_GAP_MS);
+    // The deadline is checked right before the repair starts, after the wait.
     if (i >= MAX_REPAIRS || now() - started > RUN_DEADLINE_MS) {
       stoppedBy = "bounds";
       counts.deferred = todo.length - i;
       break;
     }
-    if (i > 0) await sleep(REPAIR_GAP_MS);
     if (await held(kv)) {
       stoppedBy = "hold";
       counts.deferred = todo.length - i;
@@ -232,7 +243,7 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
   }
 
   if (stoppedBy === "hold") return { outcome: "held", counts };
-  if (stoppedBy === "bounds") return { outcome: "failed", stage: "bounds", status: 0, counts };
+  if (stoppedBy === "bounds" || truncated) return { outcome: "failed", stage: "bounds", status: 0, counts };
   if (counts.unrepaired) return { outcome: "failed", stage: "repair", status: lastStatus, counts };
   // A payment with no account reference is a finding until someone acts: a refund, or a link by hand to the buyer's paid
   // record (which every pass keeps, so it no longer counts here).

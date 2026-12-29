@@ -303,7 +303,11 @@ async function runVerb(verb: string, target: string | undefined, args: string[],
       }
       throw err;
     }
-    if (!dry) io.lock.noteDelete(nowS());
+    if (!dry) {
+      io.lock.noteDelete(nowS());
+      // The hold again, so it lasts its full time after the last write however long the deletion took.
+      await kv.put(HOLD_KEY, "1", { expirationTtl: HOLD_TTL_S });
+    }
     io.say(dry ? "dry run, nothing deleted" : `deleted, with the vote and idea under ${n} checkout id(s)`);
     for (const id of clearing) io.say(`a bank payment still clearing got a tombstone, so it will never be recorded: refund it in Stripe if it clears: ${id}`);
     if (!dry) io.say("Run delete again with a fresh listing after two minutes: it catches a payment written back meanwhile.");
@@ -311,7 +315,10 @@ async function runVerb(verb: string, target: string | undefined, args: string[],
     if (!dry) await holdSweep(kv, io);
     if (!dry) io.lock.noteDelete(nowS());
     await deleteByCheckoutId(kv, target);
-    if (!dry) io.lock.noteDelete(nowS());
+    if (!dry) {
+      io.lock.noteDelete(nowS());
+      await kv.put(HOLD_KEY, "1", { expirationTtl: HOLD_TTL_S });
+    }
     io.say(dry ? "dry run, nothing deleted" : "deleted the vote and idea under that checkout id");
   } else if (verb === "ideas") {
     const dir = arg("--out");

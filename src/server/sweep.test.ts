@@ -228,6 +228,38 @@ describe("the daily sweep", () => {
     expect(endless.stripeCalls().length).toBe(MAX_PAGES);
   });
 
+  it("past MAX_PAGES the newest checkouts are still repaired, nothing is counted as extra, and the run fails at 'bounds'", async () => {
+    const fp = await fpOf("a@example.com");
+    const ss: Session[] = [session(0, fp)];
+    for (let i = 1; i < MAX_PAGES * 100 + 5; i++) ss.push(session(i, null, {}, { payment_status: "unpaid", payment_intent: { id: pi(i), object: "payment_intent", status: "requires_payment_method", latest_charge: null } }));
+    await record(await fpOf("old@example.com"), 9999);
+    const s = stand(ss);
+    expect(await runSweep(env, { fetch: s.f, ...noSleep })).toMatchObject({ outcome: "failed", stage: "bounds", counts: { pages: MAX_PAGES, missing: 1, repaired: 1, extra: 0 } });
+    expect(env.SESSIONS.map.has(PRO_PREFIX + fp)).toBe(true);
+  });
+
+  it("disputed checkouts are re-read after the real repairs, so they never take the day's budget from them", async () => {
+    const ss: Session[] = [];
+    for (let i = 0; i < MAX_REPAIRS; i++) {
+      const fp = await fpOf(`d${i}@example.com`);
+      await record(fp, i);
+      ss.push(session(i, fp, { disputed: true }));
+    }
+    const missing = await fpOf("m@example.com");
+    ss.push(session(500, missing));
+    const s = stand(ss, { disputes: { status: 200, body: { object: "list", has_more: false, data: [] } } });
+    const r = await runSweep(env, { fetch: s.f, ...noSleep });
+    expect(env.SESSIONS.map.has(PRO_PREFIX + missing)).toBe(true);
+    expect(r).toMatchObject({ outcome: "failed", stage: "bounds", counts: { repaired: 1, settled: MAX_REPAIRS, deferred: 1 } });
+  });
+
+  it("the deadline is checked right before each repair, after the wait", async () => {
+    let t = Date.now();
+    const ss = [session(1, await fpOf("a@example.com")), session(2, await fpOf("b@example.com"))];
+    const r = await runSweep(env, { fetch: stand(ss).f, now: () => t, sleep: async () => void (t += 121_000) });
+    expect(r).toMatchObject({ outcome: "failed", stage: "bounds", counts: { settled: 1, deferred: 1 } });
+  });
+
   it("the store's listing is paged with its cursor", async () => {
     env.SESSIONS = memoryKV(2);
     const fps: string[] = [];
