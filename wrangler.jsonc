@@ -5,6 +5,7 @@
 // public repository's Deploy workflow, deploys it.
 // Secrets are not in this file. Set them once with `npx wrangler secret put <NAME>`:
 //   TOKEN_KEY             32 random bytes, base64 (encrypts every stored Google key)
+//   SWEEP_HEARTBEAT_URL   optional, only with the Pro preorder's daily sweep: a dead-man address (healthchecks.io's form)
 //   GOOGLE_CLIENT_ID      from the Google Cloud OAuth client
 //   GOOGLE_CLIENT_SECRET  from the Google Cloud OAuth client
 // The handover (docs/handover.md) walks through each step.
@@ -104,6 +105,12 @@
         // The launch switch: "yes" opens the home page, privacy and terms to search engines. Flipped 2026-11-27.
         "ALLOW_INDEXING": "yes"
       },
+      // The daily sweep (src/server/sweep.ts, docs/handover.md "The sweep"): once a day at 04:17 UTC, a quiet hour. Only
+      // here: a copy of your own adds a `triggers` block of its own if it sells Pro (the handover says how).
+      "triggers": { "crons": ["17 4 * * *"] },
+      // As the top level, plus Cloudflare's error detection (Workers Issues), which groups error-level lines and failed
+      // runs. It sends nothing anywhere until someone adds a notification for it in the dashboard.
+      "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "issues": { "enabled": true } },
       // The id of the hosted copy's store. Admin scripts (scripts/poll-tally.ts, scripts/pro-records.ts) find it by this id, never by its title.
       "kv_namespaces": [{ "binding": "SESSIONS", "id": "d96860973a954873b7fed52571e11e9e" }],
       "ratelimits": [

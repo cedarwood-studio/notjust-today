@@ -5,7 +5,7 @@
 //   - guardStore(): every other failed write becomes a StoreWriteError, which the Worker answers with "try again in a
 //     minute" (503), never "Something went wrong". Every writer converges when it runs again, so nothing is half-done.
 
-import type { KV } from "./env";
+import type { KV, KVListing } from "./env";
 
 /** A write or delete the store refused or failed. Carries no key and no value. */
 export class StoreWriteError extends Error {
@@ -27,10 +27,15 @@ export async function converged(write: () => Promise<void>, holds: () => Promise
   }
 }
 
-/** The store, with every failed write or delete turned into a StoreWriteError. Reads are passed through as they are. */
-export function guardStore(kv: KV): KV {
+/** The store, with every failed write or delete turned into a StoreWriteError. Reads and listings are passed through as they are. */
+export function guardStore(kv: KV): KV & Partial<KVListing> {
   return {
     get: (key) => kv.get(key),
+    // The binding's listing, when it has one (the sweep's), passed through as it is. Looked up only when asked for.
+    get list() {
+      const l = (kv as KV & Partial<KVListing>).list;
+      return typeof l === "function" ? (opts: Parameters<KVListing["list"]>[0]) => l.call(kv, opts) : undefined;
+    },
     async put(key, value, opts) {
       try {
         await kv.put(key, value, opts);

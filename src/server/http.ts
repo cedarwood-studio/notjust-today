@@ -168,7 +168,7 @@ export function log(level: "info" | "warn" | "error", event: string, fields: Rec
  */
 const throttled = new Map<string, { window: number; n: number; skipped: number }>();
 const THROTTLED_LINES_PER_MINUTE = 5;
-export function logThrottled(key: string, level: "info" | "warn", event: string, fields: Record<string, string | number> = {}): void {
+export function logThrottled(key: string, level: "info" | "warn" | "error", event: string, fields: Record<string, string | number> = {}): void {
   const window = Math.floor(Date.now() / 60_000);
   const c = throttled.get(key);
   if (!c || c.window !== window) {

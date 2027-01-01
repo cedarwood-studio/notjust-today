@@ -617,13 +617,14 @@ const isPayment = (s: StripeCheckout) => s.status === "complete" && (s.payment_s
  * after the request would have no tombstone, and when a record holds a payment the listing doesn't have, unless
  * `unlistedOk` names its hash prefix (16 hex characters: a payment from outside this link, put on the record by hand; it
  * then gets a tombstone as before). `true` allows any, for tests of the store's side only. `beforeWrite` runs once, after
- * every check and just before the first write, so a refused request is never taken for a deletion.
+ * every check and just before the first write (and is awaited: the admin command holds the Worker's sweep there and
+ * waits), so a refused request is never taken for a deletion and writes nothing.
  */
 export async function deleteAccountData(
   kv: AdminKV,
   fp: string,
   listing: readonly StripeCheckout[],
-  o: { unlistedOk?: true | ReadonlySet<string>; beforeWrite?: () => void } = {},
+  o: { unlistedOk?: true | ReadonlySet<string>; beforeWrite?: () => void | Promise<void> } = {},
 ): Promise<number> {
   const open = listing.filter((s) => s.client_reference_id === fp && s.status === "open").map((s) => s.id);
   if (open.length) throw new DeletionRefused(open, []);
@@ -659,7 +660,7 @@ export async function deleteAccountData(
   const refused = unlisted.map((h) => h.slice(0, 16)).filter((h) => o.unlistedOk !== true && !o.unlistedOk?.has(h));
   if (refused.length) throw new DeletionRefused([], refused);
   for (const [h, s] of byHash) if (s.client_reference_id === fp && isPayment(s) && !hashes.includes(h)) hashes.push(h);
-  o.beforeWrite?.();
+  await o.beforeWrite?.();
   for (const h of hashes) await forgetHash(kv, h);
   if (pendingRaw !== null) await kv.delete(PENDING_PREFIX + fp);
   // The refund and pending checks' notes hold only a time, under the same code; they go too.

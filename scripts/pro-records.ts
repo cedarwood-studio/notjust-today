@@ -14,7 +14,10 @@
 //                                                     one with --full); prints one JSON line of counts, paid per Stripe
 //                                                     against recorded, before and after the run. --refetch names a
 //                                                     command that, given one cs_ id, prints that session read from
-//                                                     Stripe now; it runs before any write for that checkout
+//                                                     Stripe now; it runs before any write for that checkout. Exits 3
+//                                                     when anything was missing or extra (before or after the run), 1
+//                                                     on a failure. The Worker runs the same comparison by itself
+//                                                     every day (src/server/sweep.ts); this is the hand-run copy
 // sync, reconcile and delete hold one kernel lock for the whole run (scripts/pro-records-lock.ts: PRO_RECORDS_LOCK, else
 // ~/.local/state/notjust-today/pro-records.lock), and sync and reconcile refuse to write for two minutes after a delete.
 //   node scripts/pro-records.ts list                  counts by state; prints no fingerprint
@@ -22,7 +25,9 @@
 //                                                     is the client_reference_id on that buyer's payment in Stripe),
 //                                                     and the vote and the idea under each checkout id it holds;
 //                                                     leaves a tombstone per checkout id so neither the old thanks
-//                                                     link nor sync writes it back; exits 1 if any delete fails
+//                                                     link nor sync writes it back; exits 1 if any delete fails.
+//                                                     Both deletes first hold the Worker's sweep (sweep:hold) and wait
+//                                                     90 seconds, so the sweep can't write the record back
 //   node scripts/pro-records.ts delete <cs_id>        the same for a buyer with no account record: the vote and the
 //                                                     idea under that Checkout Session id's hash
 //   node scripts/pro-records.ts ideas --out DIR       write each stored idea to DIR as one JSON file

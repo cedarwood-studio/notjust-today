@@ -1920,6 +1920,18 @@ describe("client errors in the logs, and /healthz", () => {
     expect((await call("/healthz", { method: "HEAD" })).status).toBe(200);
     expect(logs.filter((l) => l.includes("client_error"))).toEqual([]);
   });
+
+  it("an unhandled failure is an error-level line (console.error, which Cloudflare's error detection reads) with the route only", async () => {
+    const a = await signIn();
+    const errors: string[] = [];
+    vi.mocked(console.error).mockImplementation((...x: unknown[]) => void errors.push(x.join(" ")));
+    env.SESSIONS.get = async () => {
+      throw new Error("the store broke");
+    };
+    const res = await call("/api/calendars", { cookie: a.cookie });
+    expect(res.status).toBe(500);
+    expect(errors.map((l) => JSON.parse(l))).toEqual([{ level: "error", event: "unhandled", route: "/api/calendars", name: "Error" }]);
+  });
 });
 
 // ---------- the Worker asks Stripe (STRIPE_READ_KEY), looks up Pro at sign-in, and the key check ----------
@@ -2196,8 +2208,26 @@ describe("Stripe confirms the preorder (STRIPE_READ_KEY, PRO_LINK_ID)", () => {
       expect(html).toContain("we&#39;ll sort it out.");
       expect(proKeys()).toEqual([]);
       expect(okKeys()).toEqual([]);
-      expect(logs.map((l) => JSON.parse(l))).toEqual([{ level: "warn", event: "pro.paid_unlinked", status: 200 }]);
+      expect(logs.map((l) => JSON.parse(l))).toEqual([{ level: "error", event: "pro.paid_unlinked", status: 200 }]);
     }
+  });
+
+  it("pro.paid_unlinked is throttled per checkout: a buyer reloading the page can't repeat it without end, and another checkout still logs", async () => {
+    verified();
+    const one = ID.slice(0, -2) + "Q1";
+    const two = ID.slice(0, -2) + "Q2";
+    sessions.set(one, paidSession(one, "", { client_reference_id: null }));
+    sessions.set(two, paidSession(two, "", { client_reference_id: null }));
+    // All inside one minute of the throttle's clock.
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start - (start % 60_000) + 1000);
+    logs.length = 0;
+    for (let i = 0; i < 12; i++) expect((await thanks(one)).status).toBe(200);
+    expect((await thanks(two)).status).toBe(200);
+    clock.mockRestore();
+    const lines = logs.map((l) => JSON.parse(l)).filter((l) => l.event === "pro.paid_unlinked");
+    expect(lines.length).toBe(6);
+    expect(lines.every((l) => l.level === "error" && Object.keys(l).join() === "level,event,status")).toBe(true);
   });
 
   it("N2: a payment recorded from the thanks page logs one line, with no ids", async () => {
@@ -3776,7 +3806,7 @@ describe("Stripe confirms the preorder (STRIPE_READ_KEY, PRO_LINK_ID)", () => {
         expect(res.headers.get("retry-after")).toBe("60");
         expect(state()).toEqual({});
         expect(stripeCalls).toEqual([]);
-        expect(webhookLines()).toEqual([{ level: "warn", event: "stripe.webhook", type: "unknown", outcome: "unconfigured" }]);
+        expect(webhookLines()).toEqual([{ level: "error", event: "stripe.webhook", type: "unknown", outcome: "unconfigured" }]);
       }
     });
 
@@ -4030,7 +4060,7 @@ describe("Stripe confirms the preorder (STRIPE_READ_KEY, PRO_LINK_ID)", () => {
       expect((await hook(checkoutEvt("checkout.session.completed"))).status).toBe(200);
       expect(state()).toEqual({});
       expect(logs.map((l) => JSON.parse(l))).toEqual([
-        { level: "warn", event: "pro.paid_unlinked", status: 200 },
+        { level: "error", event: "pro.paid_unlinked", status: 200 },
         { level: "info", event: "stripe.webhook", type: "checkout.session.completed", outcome: "unlinked" },
       ]);
     });
@@ -4070,7 +4100,7 @@ describe("Stripe confirms the preorder (STRIPE_READ_KEY, PRO_LINK_ID)", () => {
         expect(res.headers.get("retry-after")).toBe("60");
         Object.assign(env.SESSIONS, kv);
         expect(state()).toEqual(before);
-        expect(webhookLines()).toEqual([{ level: "warn", event: "stripe.webhook", type, outcome: "unavailable" }]);
+        expect(webhookLines()).toEqual([{ level: "error", event: "stripe.webhook", type, outcome: "unavailable" }]);
         // Fixed: Stripe's next delivery converges.
         env.STRIPE_READ_KEY = KEY;
         stripeHandler = working;
@@ -4272,8 +4302,24 @@ describe("Stripe confirms the preorder (STRIPE_READ_KEY, PRO_LINK_ID)", () => {
       const res = await call("/auth/disconnect", { method: "POST", cookie: a.cookie, headers: { "x-notjust-today": "1", origin: ORIGIN, "sec-fetch-site": "same-origin" } });
       expect(res.status).toBe(503);
       expect(res.headers.get("retry-after")).toBe("60");
-      expect(logs.map((l) => JSON.parse(l)).filter((l) => l.event === "store.write_refused")).toEqual([{ level: "warn", event: "store.write_refused", route: "/auth/disconnect" }]);
+      expect(logs.map((l) => JSON.parse(l)).filter((l) => l.event === "store.write_refused")).toEqual([{ level: "error", event: "store.write_refused", route: "/auth/disconnect" }]);
       expect(logs.join("\n")).not.toContain("unhandled");
+    });
+
+    it("store.write_refused is throttled per route: one person repeating a refused write gets at most five lines a minute", async () => {
+      hooked();
+      const a = await signIn();
+      env.SESSIONS.put = env.SESSIONS.delete = async () => {
+        throw new Error("KV PUT failed: 429 Too Many Requests");
+      };
+      vi.setSystemTime(Date.now() + 120_000);
+      logs.length = 0;
+      for (let i = 0; i < 9; i++) {
+        const res = await call("/auth/disconnect", { method: "POST", cookie: a.cookie, headers: { "x-notjust-today": "1", origin: ORIGIN, "sec-fetch-site": "same-origin" } });
+        expect(res.status).toBe(503);
+      }
+      const lines = logs.map((l) => JSON.parse(l)).filter((l) => l.event === "store.write_refused");
+      expect(lines).toEqual(Array(5).fill({ level: "error", event: "store.write_refused", route: "/auth/disconnect" }));
     });
   });
 

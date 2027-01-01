@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { ideaRecords } from "../src/server/idea.ts";
 import { DELETE_SETTLE_S, type Lock } from "./pro-records-lock.ts";
 import { isCheckoutId } from "../src/server/poll.ts";
-import { sha256hex } from "../src/server/crypto.ts";
-import { deleteAccountData, deleteByCheckoutId, DeletionRefused, disputeOutcome, GONE_PREFIX, isFingerprint, listedOnce, OK_PREFIX, paidHashes, PENDING_PREFIX, PRO_PREFIX, refundState, refusal, stillClearing, syncCheckout, type AdminKV, type StripeCheckout } from "../src/server/pro-account.ts";
+import { HOLD_KEY, HOLD_TTL_S, HOLD_WAIT_S, reconcile } from "../src/server/reconcile.ts";
+import { deleteAccountData, deleteByCheckoutId, DeletionRefused, isFingerprint, listedOnce, paidHashes, PENDING_PREFIX, PRO_PREFIX, refusal, stillClearing, syncCheckout, type AdminKV, type StripeCheckout } from "../src/server/pro-account.ts";
 
 /** Runs `wrangler <args>` and returns its output. On failure it throws an error that may carry the command's stderr. */
 export type Run = (args: string[]) => string;
@@ -29,7 +29,12 @@ export interface Io {
   /** Reads one Checkout Session from Stripe now, as `session get --expand payment_intent.latest_charge` prints it (reconcile's --refetch). */
   refetch?: (checkoutId: string) => string;
   nowS?: () => number;
+  /** Waits this many milliseconds: a deletion's wait after it holds the Worker's sweep (HOLD_WAIT_S). Real time when not given. */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+/** reconcile's exit code when it found the store and Stripe disagreeing (repaired or not): not a failure, a finding to look at. */
+export const MISMATCH_EXIT = 3;
 
 export class StoreReadError extends Error {
   constructor(key: string, detail: string) {
@@ -137,6 +142,17 @@ export function namespaceId(args: string[], listNamespaces: () => { id: string; 
 
 export const USAGE = "Usage: node scripts/pro-records.ts sync <session.json> --link plink_... [--test-mode] | reconcile <sessions.json> --link plink_... --refetch \"<command>\" [--full] [--test-mode] | list | delete <fingerprint> --sessions <listing.json> --link plink_... [--unlisted-ok <h16>[,<h16>...]] | delete <cs_id> | ideas --out DIR [--dry-run]";
 
+/**
+ * Holds the Worker's scheduled sweep (src/server/sweep.ts) for a deletion request: writes `sweep:hold`, then waits
+ * HOLD_WAIT_S so that a sweep repair that read the hold as absent (the store's caches) has finished before the deletion
+ * reads or writes anything. A sweep that sees the hold repairs nothing, so it can't write a deleted payment back.
+ */
+async function holdSweep(kv: AdminKV, io: Io): Promise<void> {
+  await kv.put(HOLD_KEY, "1", { expirationTtl: HOLD_TTL_S });
+  io.say(`Holding the Worker's sweep, then waiting ${HOLD_WAIT_S} seconds before deleting.`);
+  await (io.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(HOLD_WAIT_S * 1000);
+}
+
 /** Returns the process exit code. */
 export async function runCommand(args: string[], io: Io): Promise<number> {
   const [verb, target] = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.match(/^--(worker|namespace-id|out|link|refetch|sessions|unlisted-ok)$/));
@@ -206,6 +222,9 @@ async function runVerb(verb: string, target: string | undefined, args: string[],
       ...(refetch && !dry ? { refetch: async (id: string) => JSON.parse(refetch(id)) as StripeCheckout } : {}),
     });
     io.say(JSON.stringify({ ...r, ...(dry ? { dryRun: true } : {}) }));
+    // Anything missing or extra, before or after, is something the webhook and the Worker missed: a scheduler that runs
+    // this treats the exit code as the alarm (1 a failure, 3 a finding).
+    if (r.missingBefore || r.extraBefore || r.missing || r.extra) return MISMATCH_EXIT;
   } else if (verb === "sync" && target) {
     const { sessions, many, link } = readSessions(target);
     // Sessions are handled one at a time, each reading before it writes. A failure stops the run (and the process exits
@@ -264,10 +283,12 @@ async function runVerb(verb: string, target: string | undefined, args: string[],
     try {
       n = await deleteAccountData(kv, target, sessions, {
         ...(allowed ? { unlistedOk: new Set(allowed.split(",")) } : {}),
-        // Noted before the first write as well as after the last: a run that starts while this one deletes also waits. A
-        // request refused before it wrote anything isn't noted.
-        beforeWrite: () => {
-          if (!dry) io.lock.noteDelete(nowS());
+        // Noted after the hold's wait, before the first deletion, as well as after the last write: a run that starts while
+        // this one deletes also waits. A request refused before it wrote anything isn't noted, and doesn't hold the sweep.
+        beforeWrite: async () => {
+          if (dry) return;
+          await holdSweep(kv, io);
+          io.lock.noteDelete(nowS());
         },
       });
     } catch (err) {
@@ -282,14 +303,22 @@ async function runVerb(verb: string, target: string | undefined, args: string[],
       }
       throw err;
     }
-    if (!dry) io.lock.noteDelete(nowS());
+    if (!dry) {
+      io.lock.noteDelete(nowS());
+      // The hold again, so it lasts its full time after the last write however long the deletion took.
+      await kv.put(HOLD_KEY, "1", { expirationTtl: HOLD_TTL_S });
+    }
     io.say(dry ? "dry run, nothing deleted" : `deleted, with the vote and idea under ${n} checkout id(s)`);
     for (const id of clearing) io.say(`a bank payment still clearing got a tombstone, so it will never be recorded: refund it in Stripe if it clears: ${id}`);
     if (!dry) io.say("Run delete again with a fresh listing after two minutes: it catches a payment written back meanwhile.");
   } else if (verb === "delete" && isCheckoutId(target)) {
+    if (!dry) await holdSweep(kv, io);
     if (!dry) io.lock.noteDelete(nowS());
     await deleteByCheckoutId(kv, target);
-    if (!dry) io.lock.noteDelete(nowS());
+    if (!dry) {
+      io.lock.noteDelete(nowS());
+      await kv.put(HOLD_KEY, "1", { expirationTtl: HOLD_TTL_S });
+    }
     io.say(dry ? "dry run, nothing deleted" : "deleted the vote and idea under that checkout id");
   } else if (verb === "ideas") {
     const dir = arg("--out");
@@ -311,210 +340,5 @@ async function runVerb(verb: string, target: string | undefined, args: string[],
   return 0;
 }
 
-/**
- * A checkout paid within this many seconds of a run (by its charge's time, or the session's when it has none) may not be
- * in the store's listing yet: the webhook writes it within seconds, and a listing can be up to a minute old. It is not
- * counted as missing; the next run counts it.
- */
-export const RECENT_S = 3600;
-
-/** What `reconcile` prints: counts only, never an id, a fingerprint or an amount. */
-export interface Reconciliation {
-  /** Completed checkouts on the link that Stripe listed. */
-  sessions: number;
-  /** Paid, not refunded, dispute not lost, with an account reference, and not deleted on request: what should be recorded. */
-  paid: number;
-  /** Payments held by `paid` records after the run. */
-  recorded: number;
-  /** Paid per Stripe (and more than RECENT_S old) with no record holding it under its account, before this run repaired it. */
-  missingBefore: number;
-  /** Held by a `paid` record but not a standing payment of that account per Stripe (refunded, lost, deleted on request, unknown), before the run. */
-  extraBefore: number;
-  /** The same two after the run, from listings read again when the run wrote anything: what it could not fix. */
-  missing: number;
-  extra: number;
-  /** Checkouts this run looked at with sync's rules. */
-  checked: number;
-  /** Checkouts read again from Stripe because a write or removal was due for them. */
-  refetched: number;
-  /** Of those, how many it wrote or deleted for: the webhook and the Worker missed them. */
-  repaired: number;
-  /** Paid with no account reference: real money linked to no account (the buyer has to write in). */
-  unlinked: number;
-  /** Paid and standing, but deleted on request (a tombstone): never recorded again. */
-  deleted: number;
-  /** Paid within RECENT_S: not counted as missing yet. */
-  recent: number;
-  /** Bank payments still clearing: left to the webhook and the Worker, never acted on from a listing. */
-  clearing: number;
-  /**
-   * Disputed, the outcome not in the input: left exactly as it is. A key without Disputes Read (the studio's live key
-   * today) can't expand the dispute, so every disputed live charge is counted here; one of these may be a lost dispute
-   * still on a record.
-   */
-  disputeUnread: number;
-  /** Paid, with a refund answer that contradicts itself or can't be read: left exactly as it is. Look at the checkout in Stripe. */
-  refundUnread: number;
-  full: boolean;
-}
-
-interface Fact {
-  s: StripeCheckout;
-  h: string;
-  h16: string;
-  fp: string | null;
-  standing: boolean;
-  unread: boolean;
-  /** The refund answer contradicts itself or can't be read: left as it is, and counted. */
-  undecided: boolean;
-  recent: boolean;
-  clearing: boolean;
-}
-
-async function classify(s: StripeCheckout, nowS: number): Promise<Fact> {
-  const h = await sha256hex(s.id);
-  const charge = s.payment_intent && typeof s.payment_intent === "object" ? s.payment_intent.latest_charge : null;
-  const c = charge && typeof charge === "object" ? charge : null;
-  if (s.payment_status === "paid" && !c) throw new Error("Expand payment_intent.latest_charge so a refund can be seen.");
-  const state = c ? refundState(c) : "standing";
-  const outcome = c ? disputeOutcome(c) : "none";
-  const standing = s.payment_status === "paid" && state !== "full" && outcome !== "lost";
-  // Paid, not lost, and the refund answer contradicts itself or can't be read: sync leaves it as it is.
-  const undecided = standing && state === "unknown";
-  // When the payment was made: the charge's time (a bank payment's charge is made when it is started); else the session's.
-  const at = Math.max(typeof s.created === "number" ? s.created : 0, typeof c?.created === "number" ? c.created : 0);
-  return {
-    s,
-    h,
-    h16: h.slice(0, 16),
-    fp: isFingerprint(s.client_reference_id) ? s.client_reference_id : null,
-    standing,
-    unread: standing && (outcome === "unread" || undecided),
-    undecided,
-    recent: at > 0 && nowS - at < RECENT_S,
-    clearing: stillClearing(s),
-  };
-}
-
-/**
- * The scheduled reconciler. `sessions` is every completed Checkout Session on the preorder's link, as Stripe's list gives
- * them with `expand[]=data.payment_intent.latest_charge` (one read per 100; add `.dispute` where the key may read disputes).
- * It compares them with the store's listings (the records' metadata carries their state and each payment's hash prefix,
- * so no record is read for this) and looks with sync's rules only at the checkouts where the two disagree: paid and not
- * held by its account's paid record, held by another account, or not standing and still on a record, a marker or a
- * pending record. With `full` it looks at every checkout (the weekly pass). A bank payment still clearing is never acted
- * on here, full or not: the webhook and the Worker settle it when it clears.
- *
- * Where sync would write or remove anything, the checkout is first read again from Stripe (`refetch`) and sync runs on
- * that answer, so a refund or a clearing that happened after the listing is never undone. Without `refetch` (a dry run)
- * the listing is used and nothing is written. After a run that wrote, the store is listed again for the "after" counts.
- *
- * It takes nothing from a session's absence: a record holding a payment Stripe didn't list is counted as `extra` and left
- * alone. Every write is sync's, so the same rules hold, including the tombstone read on its own key just before a write.
- */
-export async function reconcile(
-  kv: AdminKV,
-  sessions: StripeCheckout[],
-  link: string,
-  o: { testMode?: boolean; full?: boolean; nowS?: number; refetch?: (id: string) => Promise<StripeCheckout> } = {},
-): Promise<Reconciliation> {
-  const nowS = o.nowS ?? Math.floor(Date.now() / 1000);
-  const testMode = o.testMode ?? false;
-  let writes = 0;
-  const store = listedOnce({
-    get: (k) => kv.get(k),
-    list: (p) => kv.list(p),
-    put: async (k, v, opts) => {
-      await kv.put(k, v, opts);
-      writes++;
-    },
-    delete: async (k) => {
-      await kv.delete(k);
-      writes++;
-    },
-  });
-  // The same store with every write held back: what sync would do, before anything is read again or written.
-  let would = false;
-  const dryStore: AdminKV = {
-    get: (k) => kv.get(k),
-    list: (p) => store.list(p),
-    put: async () => void (would = true),
-    delete: async () => void (would = true),
-  };
-  const facts: Fact[] = [];
-  for (const s of sessions) facts.push(await classify(s, nowS));
-  const records = (list: { name: string; metadata?: unknown }[]) =>
-    list.map((k) => {
-      const m = (k.metadata ?? {}) as { s?: unknown; h?: unknown };
-      return { fp: k.name.slice(PRO_PREFIX.length), paid: m.s === "paid", hs: String(m.h ?? "").split(",").filter(Boolean) };
-    });
-  const gone = new Set((await store.list(GONE_PREFIX)).map((k) => k.name.slice(GONE_PREFIX.length)));
-  const marked = new Set((await store.list(OK_PREFIX)).map((k) => k.name.slice(OK_PREFIX.length)));
-  const pending = new Set((await store.list(PENDING_PREFIX)).map((k) => String((k.metadata as { h?: unknown } | undefined)?.h ?? "")));
-  const before = records(await store.list(PRO_PREFIX));
-  const wanted = (f: Fact) => f.standing && !f.unread && f.fp !== null && !gone.has(f.h);
-
-  let checked = 0;
-  let refetched = 0;
-  let repaired = 0;
-  for (const [i, f] of facts.entries()) {
-    if (f.clearing) continue;
-    const holders = before.filter((r) => r.hs.includes(f.h16));
-    const pendingDone = pending.has(f.h16);
-    let differs: boolean;
-    if (f.unread) differs = false; // sync would leave it as it is
-    else if (wanted(f)) differs = !holders.some((r) => r.fp === f.fp && r.paid) || holders.some((r) => r.fp !== f.fp) || pendingDone;
-    else if (f.standing && f.fp === null) differs = holders.some((r) => !r.paid) || pendingDone; // unlinked: a hand link on a paid record stays
-    else if (f.standing) differs = holders.length > 0 || marked.has(f.h) || pendingDone; // deleted on request: sync takes it off what still holds it
-    else differs = holders.length > 0 || marked.has(f.h) || pendingDone;
-    if (!o.full && !differs) continue;
-    checked++;
-    would = false;
-    await syncCheckout(dryStore, f.s, link, testMode, nowS);
-    if (!would || !o.refetch) continue;
-    refetched++;
-    const fresh = await o.refetch(f.s.id);
-    if (fresh?.id !== f.s.id) throw new Error("Stripe's answer for a checkout was not that checkout.");
-    const why = refusal(fresh, link, testMode);
-    if (why) throw new Error(`reconcile refuses ${why}.`);
-    facts[i] = await classify(fresh, nowS);
-    if (facts[i].clearing) continue;
-    const n = writes;
-    await syncCheckout(store, fresh, link, testMode, nowS);
-    if (writes > n) repaired++;
-  }
-
-  // A hand-linked unlinked payment, or one whose dispute wasn't read, may stand on any paid record.
-  const expected = new Set(facts.filter(wanted).map((f) => `${f.fp}:${f.h16}`));
-  const anyAccount = new Set(facts.filter((f) => (f.standing && f.fp === null) || f.unread).map((f) => f.h16));
-  const compare = (rs: ReturnType<typeof records>) => {
-    const held = new Set(rs.filter((r) => r.paid).flatMap((r) => r.hs.map((h) => `${r.fp}:${h}`)));
-    return {
-      recorded: held.size,
-      missing: facts.filter((f) => wanted(f) && !f.recent && !held.has(`${f.fp}:${f.h16}`)).length,
-      extra: [...held].filter((p) => !expected.has(p) && !anyAccount.has(p.slice(p.indexOf(":") + 1))).length,
-    };
-  };
-  const was = compare(before);
-  // After a run that wrote, the store is listed again rather than trusting this run's own picture of it.
-  const now = writes > 0 ? compare(records(await kv.list(PRO_PREFIX))) : was;
-  return {
-    sessions: facts.length,
-    paid: expected.size,
-    recorded: now.recorded,
-    missingBefore: was.missing,
-    extraBefore: was.extra,
-    missing: now.missing,
-    extra: now.extra,
-    checked,
-    refetched,
-    repaired,
-    unlinked: facts.filter((f) => f.standing && f.fp === null).length,
-    deleted: facts.filter((f) => f.standing && !f.unread && f.fp !== null && gone.has(f.h)).length,
-    recent: facts.filter((f) => wanted(f) && f.recent).length,
-    clearing: facts.filter((f) => f.clearing).length,
-    disputeUnread: facts.filter((f) => f.unread && !f.undecided).length,
-    refundUnread: facts.filter((f) => f.undecided).length,
-    full: !!o.full,
-  };
-}
+// The comparison and the reconciler live in src/server/reconcile.ts, shared with the Worker's scheduled sweep.
+export { RECENT_S, reconcile, type Reconciliation } from "../src/server/reconcile.ts";
