@@ -1,7 +1,7 @@
 // What the service worker (src/sw/sw.ts) does with each request, as plain functions the unit tests pin down.
 //
 // It keeps one thing: the app's public files, the ones every visitor is served and the build names (the app page,
-// its script and style, the plain style and the icon). Never an answer from the API, sign-in, Pro or the webhook,
+// its script and style, the plain style, the icon and the studio wordmark). Never an answer from the API, sign-in, Pro or the webhook,
 // never a page the server writes (home, privacy, terms, the thanks page), and never events: those stay in the
 // browser's own event store (src/sync/store.ts), which Disconnect clears.
 

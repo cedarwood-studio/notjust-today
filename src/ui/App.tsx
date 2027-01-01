@@ -19,6 +19,7 @@ import { loadView, saveView } from "./viewPref";
 import { memo } from "./memo";
 import { useClock, useLayoutClass, useMedia } from "./useViewport";
 import { YearGrid } from "./YearGrid";
+import { About, Wordmark } from "./About";
 import { APP_NAME, MARK } from "../brand";
 
 export const REFRESH_MS = 5 * 60 * 1000;
@@ -174,10 +175,12 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
   const [offline, setOffline] = useState(openedOffline);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [sheet, setSheet] = useState<null | "calendars" | "more" | "disconnect" | "pro">(null);
+  const [sheet, setSheet] = useState<null | "calendars" | "more" | "disconnect" | "pro" | "about">(null);
   const [calMenu, setCalMenu] = useState(false);
   const [moreMenu, setMoreMenu] = useState(false);
   const moreBtn = useRef<HTMLButtonElement>(null);
+  // The phone's own More button, where focus goes back to when the About sheet closes.
+  const phMoreBtn = useRef<HTMLButtonElement>(null);
   const [phoneMonth, setPhoneMonth] = useState(0);
 
   const periodRef = useRef(period);
@@ -475,7 +478,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
               Next 12
             </button>
             <button type="button" class="btn" onClick={() => setSheet("calendars")}>Calendars</button>
-            <button type="button" class="btn icon" aria-label="More" onClick={() => setSheet("more")}>⋯</button>
+            <button type="button" ref={phMoreBtn} class="btn icon" aria-label="More" onClick={() => setSheet("more")}>⋯</button>
           </div>
         </nav>
         {sheet === "calendars" && <Sheet title="Calendars" onClose={() => setSheet(null)}>{calendarSwitches}</Sheet>}
@@ -487,12 +490,14 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
             <p class="sheet-note">{updated}. It refreshes every few minutes and when you come back to the app.</p>
             <div class="sheet-actions">
               {offer !== false && <button type="button" class="btn" onClick={openPro}>{proLabel}</button>}
+              <button type="button" class="btn" onClick={() => setSheet("about")}>About</button>
               <button type="button" class="btn danger" onClick={() => setSheet("disconnect")}>Disconnect</button>
             </div>
           </Sheet>
         )}
         {sheet === "pro" && <Sheet title={proTitle} onClose={() => setSheet(null)}>{proBody}</Sheet>}
         {sheet === "disconnect" && <DisconnectConfirm asSheet onCancel={() => setSheet(null)} onConfirm={disconnect} />}
+        {sheet === "about" && <About asSheet onClose={() => setSheet(null)} returnTo={phMoreBtn} />}
         {detail}
         {toast && <div class="toast" role="status">{toast}</div>}
       </div>
@@ -513,6 +518,10 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
             <button type="button" class="btn icon" aria-label="Next year" onClick={() => stepYear(1)}>›</button>
           </div>
           <Pair name="Period" labels={["Calendar year", "Next 12 months"]} second={next12} onPick={setNext12} />
+        </div>
+        {/* The studio's wordmark takes the toolbar's free space and shows only where that space is wide enough for it (styles.css, .credit). */}
+        <div class="credit">
+          <Wordmark class="credit-mark" />
         </div>
         <div class="bar-right">
           <div class="calmenu-wrap">
@@ -536,6 +545,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
               <Pair name="Orientation" labels={["Horizontal", "Vertical"]} second={vertical} onPick={(v) => (v && !vertical && (opening.today = true), setVertical(v))} />
               <Pair name="Alignment" labels={["Weekdays", "Dates"]} second={alignment === "date"} onPick={(d) => setColumns(d ? "date" : "weekday")} />
               {!wideBar && barItems}
+              <button type="button" class="btn quiet" onClick={() => (setMoreMenu(false), setSheet("about"))}>About</button>
               {/* Disconnect is always the menu's last item, at every width. */}
               <button type="button" class="btn quiet" onClick={() => (setMoreMenu(false), setSheet("disconnect"))}>Disconnect</button>
             </div>
@@ -574,6 +584,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
         )}
       </main>
       {sheet === "disconnect" && <DisconnectConfirm onCancel={() => setSheet(null)} onConfirm={disconnect} />}
+      {sheet === "about" && <About onClose={() => setSheet(null)} returnTo={moreBtn} />}
       {sheet === "pro" && (
         <div class="modal-wrap" onClick={() => setSheet(null)}>
           <div class="modal" role="dialog" aria-label={proTitle} onClick={(e) => e.stopPropagation()}>

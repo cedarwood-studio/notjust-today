@@ -13,6 +13,12 @@ export const APP_SHORT_NAME = "NotJustToday";
 /** What it is, in a few words, where the name alone would be unclear. */
 export const APP_DESCRIPTOR = "a year view of Google Calendar";
 
+/** Who made the app, wherever a copy of it runs (who runs a copy is in its privacy notice and terms). */
+export const MAKER = { name: "Cedarwood Studio", url: "https://cedarwood.studio", wordmark: "/cedarwood.svg" } as const;
+
+/** The public source code and its license, as the About panel names them. */
+export const SOURCE = { url: "https://github.com/cedarwood-studio/notjust-today", license: "AGPL-3.0" } as const;
+
 /** The mark: three bars of different lengths on a dark tile, as in public/icon.svg (16 by 16 units). */
 export const MARK = {
   tile: "#1f1f1f",

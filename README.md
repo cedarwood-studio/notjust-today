@@ -56,7 +56,7 @@ One TypeScript app on Cloudflare Workers. The Worker serves the pages and a smal
 - **What shows.** A timed event of 24 hours or more, or an all-day event covering two or more dates (`src/core/rule.ts`). Single all-day events can be switched on.
 - **Three layouts.** A big monitor, a laptop and a phone, picked by window size (`src/ui/`). On a computer the months can also run as columns, as on the phone.
 - **Opens offline.** After one visit signed in, the app opens with no connection and shows the year the device last synced, saying how old it is. Only the app's own public files are kept for that; events stay in the browser's storage.
-- **Size and idle work.** At most 26.2 KB of compressed page, script and style, a budget checked on every push, and no work at all while nothing changes or the tab is hidden.
+- **Size and idle work.** At most 27.1 KB of compressed page, script and style, a budget checked on every push, and no work at all while nothing changes or the tab is hidden.
 
 The Google code sits in one folder, `src/sources/google/`, behind an interface another calendar service can implement. [docs/design.md](docs/design.md) has the design decisions and [docs/performance.md](docs/performance.md) the measurements.
 

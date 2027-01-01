@@ -13,7 +13,10 @@ import { gzipSync } from "node:zlib";
 // the More menu (Horizontal or Vertical, Weekdays or Dates): weekday-aligned columns, opening the columns on today, and
 // the More menu at every width cost about 270 bytes of script and 245 of page; the three-way selector, the 11 px toolbar
 // rule and a shared two-button control won back what they could. Each raise is the smallest 0.1 KB step that fits.
-export const BUDGET_KB = { js: 21.4, css: 4.5, html: 1, total: 26.2, sw: 2.5 };
+// js raised to 22.2 KB, and the total to 27.1 KB, on 2027-01-01 for the About panel (what the app is, who made it, the
+// source and license, the privacy notice and terms, the running version) and its keyboard handling. The studio's wordmark
+// is a separate same-origin file (public/cedarwood.svg), so it costs the page nothing.
+export const BUDGET_KB = { js: 22.2, css: 4.5, html: 1, total: 27.1, sw: 2.5 };
 
 const dist = process.argv[2] ?? "dist";
 const files = [];

@@ -196,7 +196,7 @@ test("Cache Storage holds only the build's public files: never an API answer, a 
   const names = [...new Set(entries.map((e) => e.cache))];
   expect(names).toHaveLength(1);
   expect(names[0]).toMatch(/^njt-[0-9a-f]{16}$/);
-  const built = ["/", ...readdirSync(join(DIST, "assets")).map((f) => `/assets/${f}`), "/icon.svg", "/plain.css"].sort();
+  const built = ["/", ...readdirSync(join(DIST, "assets")).map((f) => `/assets/${f}`), "/icon.svg", "/cedarwood.svg", "/plain.css"].sort();
   expect(entries.map((e) => e.path).sort()).toEqual(built);
   for (const e of entries) {
     expect(e.setCookie, e.path).toBe(false);

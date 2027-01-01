@@ -1,5 +1,5 @@
 // The desktop toolbar's "More" menu. At every width it holds
-// the two layout settings, Horizontal or Vertical and Weekdays or Dates, and ends with Disconnect. From 1565 px up, where
+// the two layout settings, Horizontal or Vertical and Weekdays or Dates, then About, and ends with Disconnect. From 1565 px up, where
 // the logo shows its name, the single-day switch, the update status and the Pro entry sit in the toolbar; below that they
 // join the menu, so the toolbar stays on one line, in its own type size, down to the phone layout (700 px).
 import { expect, test, type Page } from "@playwright/test";
@@ -131,7 +131,7 @@ test("the logo shows its name at the same width the three items move into the to
   await expect(more(page)).toBeVisible();
 });
 
-test("keyboard: Enter opens, Tab reaches the layout settings, the switch, Pro and Disconnect, Escape closes and focus returns; so does a click outside", async ({ page }) => {
+test("keyboard: Enter opens, Tab reaches the layout settings, the switch, Pro, About and Disconnect, Escape closes and focus returns; so does a click outside", async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1085, height: 1050 });
   await more(page).focus();
@@ -148,6 +148,8 @@ test("keyboard: Enter opens, Tab reaches the layout settings, the switch, Pro an
   await page.keyboard.press("Space");
   await page.keyboard.press("Tab");
   await expect(menu(page).getByRole("button", { name: "Vote on Pro" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(menu(page).getByRole("button", { name: "About" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(menu(page).getByRole("button", { name: "Disconnect" })).toBeFocused();
   await page.keyboard.press("Escape");
