@@ -1005,7 +1005,7 @@ async function route(req: Request, env: Env, ctx: Ctx): Promise<Response> {
     // A browser that holds a session goes straight to its year; the app checks the session itself.
     // One without gets the home page: plain HTML, one tiny script (public/home.js), nothing from the store.
     if (!readCookie(req, SESSION_COOKIE)) {
-      return publicPage(new Response(landingHtml(site, defaultProvider.limitedUseHtml(), proOffer(env)), {
+      return publicPage(new Response(landingHtml(site, defaultProvider.limitedUseHtml(), canSell(env) ? proOffer(env) : null), {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", vary: "cookie" },
       }));
     }
