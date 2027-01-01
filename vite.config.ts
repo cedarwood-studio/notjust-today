@@ -10,7 +10,7 @@ const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest
 
 /**
  * Builds the service worker (src/sw/sw.ts) into dist/sw.js once the app's own files are written, and hands it the list
- * of files it may keep (the app page, its script and style, the plain style and the icon) with their combined hash as
+ * of files it may keep (the app page, its script and style, the plain style, the icon and the studio wordmark) with their combined hash as
  * its cache's name. Everything comes from the files' contents, never the time or the commit, so the build stays
  * reproducible and `npm run verify` compares sw.js like any other file. Any change to a kept file changes sw.js, which
  * is what makes a browser install the new worker.
@@ -21,7 +21,7 @@ function serviceWorker(): Plugin {
     apply: "build",
     async closeBundle() {
       const dist = resolve("dist");
-      const files = [...readdirSync(join(dist, "assets")).map((f) => `/assets/${f}`), "/plain.css", "/icon.svg"].sort();
+      const files = [...readdirSync(join(dist, "assets")).map((f) => `/assets/${f}`), "/plain.css", "/icon.svg", "/cedarwood.svg"].sort();
       const shell = sha256(readFileSync(join(dist, "index.html")));
       const version = sha256([`/ ${shell}`, ...files.map((f) => `${f} ${sha256(readFileSync(join(dist, f)))}`)].join("\n")).slice(0, 16);
       await build({

@@ -19,6 +19,7 @@ import { loadView, saveView } from "./viewPref";
 import { memo } from "./memo";
 import { useClock, useLayoutClass, useMedia } from "./useViewport";
 import { YearGrid } from "./YearGrid";
+import { About, Wordmark } from "./About";
 import { APP_NAME, MARK } from "../brand";
 
 export const REFRESH_MS = 5 * 60 * 1000;
@@ -34,6 +35,9 @@ export function App({ client }: { client: YearDataClient }) {
   const [offer, setOffer] = useState<ProOffer | null | false>(false);
   // The session check never reached the server: the year shows from this device, saying so.
   const [offline, setOffline] = useState(false);
+  // The session check has answered. Until it does, a year opened from this device's cache lacks what the answer carries
+  // (the Pro offer, this copy's source link), so the check below asks again.
+  const [answered, setAnswered] = useState(false);
   useEffect(() => {
     // A device that holds a year draws it straight away, while the server is asked whether this browser is still
     // signed in; if it is not, the cache is cleared and the connect screen shows. Saves a round trip on every open.
@@ -54,6 +58,7 @@ export function App({ client }: { client: YearDataClient }) {
     client.isConnected().then(
       (on) => {
         answered = true;
+        setAnswered(true);
         setOffer(client.proOffer());
         if (!on) client.forget().catch(() => {});
         setStatus(on ? "connected" : "disconnected");
@@ -77,13 +82,14 @@ export function App({ client }: { client: YearDataClient }) {
   // On the connect screen, ask again whenever the window comes back. Sign-in can finish somewhere other than this
   // window: an app on the home screen can hand the calendar service's pages to a browser tab, and the session cookie
   // set there is this app's too. Without this the app would sit on the connect screen until it was closed and reopened.
+  // A year opened from the cache before any answer asks the same way, until one answer comes.
   useEffect(() => {
-    if (status !== "disconnected" && status !== "ended") return;
+    if (status === "checking" || (status === "connected" && answered)) return;
     let busy = false;
     const check = () => {
       if (busy || document.visibilityState === "hidden") return;
       busy = true;
-      client.isConnected().then((on) => { setOffline(false); if (on) { setOffer(client.proOffer()); setStatus("connected"); } }, () => {}).finally(() => (busy = false));
+      client.isConnected().then((on) => { setOffline(false); if (on) { setAnswered(true); setOffer(client.proOffer()); setStatus("connected"); } }, () => {}).finally(() => (busy = false));
     };
     document.addEventListener("visibilitychange", check);
     window.addEventListener("focus", check);
@@ -95,7 +101,7 @@ export function App({ client }: { client: YearDataClient }) {
       window.removeEventListener("pageshow", check);
       window.removeEventListener("online", check);
     };
-  }, [client, status]);
+  }, [client, status, answered]);
   if (status === "checking") return <main class="connect" aria-busy="true" />;
   if (status !== "connected") return <ConnectScreen ended={status === "ended"} offline={offline} />;
   return (
@@ -174,10 +180,12 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
   const [offline, setOffline] = useState(openedOffline);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [sheet, setSheet] = useState<null | "calendars" | "more" | "disconnect" | "pro">(null);
+  const [sheet, setSheet] = useState<null | "calendars" | "more" | "disconnect" | "pro" | "about">(null);
   const [calMenu, setCalMenu] = useState(false);
   const [moreMenu, setMoreMenu] = useState(false);
   const moreBtn = useRef<HTMLButtonElement>(null);
+  // The phone's own More button, where focus goes back to when the About sheet closes.
+  const phMoreBtn = useRef<HTMLButtonElement>(null);
   const [phoneMonth, setPhoneMonth] = useState(0);
 
   const periodRef = useRef(period);
@@ -475,7 +483,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
               Next 12
             </button>
             <button type="button" class="btn" onClick={() => setSheet("calendars")}>Calendars</button>
-            <button type="button" class="btn icon" aria-label="More" onClick={() => setSheet("more")}>⋯</button>
+            <button type="button" ref={phMoreBtn} class="btn icon" aria-label="More" onClick={() => setSheet("more")}>⋯</button>
           </div>
         </nav>
         {sheet === "calendars" && <Sheet title="Calendars" onClose={() => setSheet(null)}>{calendarSwitches}</Sheet>}
@@ -487,12 +495,14 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
             <p class="sheet-note">{updated}. It refreshes every few minutes and when you come back to the app.</p>
             <div class="sheet-actions">
               {offer !== false && <button type="button" class="btn" onClick={openPro}>{proLabel}</button>}
+              <button type="button" class="btn" onClick={() => setSheet("about")}>About</button>
               <button type="button" class="btn danger" onClick={() => setSheet("disconnect")}>Disconnect</button>
             </div>
           </Sheet>
         )}
         {sheet === "pro" && <Sheet title={proTitle} onClose={() => setSheet(null)}>{proBody}</Sheet>}
         {sheet === "disconnect" && <DisconnectConfirm asSheet onCancel={() => setSheet(null)} onConfirm={disconnect} />}
+        {sheet === "about" && <About asSheet source={client.sourceUrl()} onClose={() => setSheet(null)} returnTo={phMoreBtn} />}
         {detail}
         {toast && <div class="toast" role="status">{toast}</div>}
       </div>
@@ -513,6 +523,10 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
             <button type="button" class="btn icon" aria-label="Next year" onClick={() => stepYear(1)}>›</button>
           </div>
           <Pair name="Period" labels={["Calendar year", "Next 12 months"]} second={next12} onPick={setNext12} />
+        </div>
+        {/* The studio's wordmark takes the toolbar's free space and shows only where that space is wide enough for it (styles.css, .credit). */}
+        <div class="credit">
+          <Wordmark class="credit-mark" />
         </div>
         <div class="bar-right">
           <div class="calmenu-wrap">
@@ -536,6 +550,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
               <Pair name="Orientation" labels={["Horizontal", "Vertical"]} second={vertical} onPick={(v) => (v && !vertical && (opening.today = true), setVertical(v))} />
               <Pair name="Alignment" labels={["Weekdays", "Dates"]} second={alignment === "date"} onPick={(d) => setColumns(d ? "date" : "weekday")} />
               {!wideBar && barItems}
+              <button type="button" class="btn quiet" onClick={() => (setMoreMenu(false), setSheet("about"))}>About</button>
               {/* Disconnect is always the menu's last item, at every width. */}
               <button type="button" class="btn quiet" onClick={() => (setMoreMenu(false), setSheet("disconnect"))}>Disconnect</button>
             </div>
@@ -574,6 +589,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
         )}
       </main>
       {sheet === "disconnect" && <DisconnectConfirm onCancel={() => setSheet(null)} onConfirm={disconnect} />}
+      {sheet === "about" && <About source={client.sourceUrl()} onClose={() => setSheet(null)} returnTo={moreBtn} />}
       {sheet === "pro" && (
         <div class="modal-wrap" onClick={() => setSheet(null)}>
           <div class="modal" role="dialog" aria-label={proTitle} onClick={(e) => e.stopPropagation()}>

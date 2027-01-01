@@ -35,6 +35,8 @@ export interface SessionResponse {
   pro?: ProOffer;
   /** Sent (as true) only by a copy that doesn't sell Pro (PRO_PREORDER not "on"): the app then shows no Pro entry, not even the free question. */
   noPro?: true;
+  /** SOURCE_URL, when this copy sets it: where its own source code is, linked from the About panel. */
+  source?: string;
 }
 
 /** The Pro preorder: the payment page (a Stripe Payment Link, without the account reference: that is added only after the notice is accepted), the price as shown, and the month Pro is set to ship by. */

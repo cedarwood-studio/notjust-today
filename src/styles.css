@@ -141,7 +141,7 @@ input[role="switch"]:focus-visible + .switch-ui { outline: 2px solid var(--ink);
 .laptop .brand .wordmark { display: none; }
 @media (min-width: 1565px) { .laptop .brand .wordmark { display: inline; } }
 /* The "More" menu under its button at every computer width: the two layout settings, Horizontal or Vertical and
-   Weekdays or Dates, below 1565 px (App.tsx, wideBar) the single-day switch, the update status and Pro, and last Disconnect. */
+   Weekdays or Dates, below 1565 px (App.tsx, wideBar) the single-day switch, the update status and Pro, then About, and last Disconnect. */
 .more-btn { position: relative; }
 .dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
 .more-menu { display: none; flex-direction: column; }
@@ -151,6 +151,14 @@ input[role="switch"]:focus-visible + .switch-ui { outline: 2px solid var(--ink);
 .more-menu .inline-switch { flex-direction: row-reverse; justify-content: space-between; min-height: 44px; border-bottom: 1px solid var(--line-soft); }
 .bar .more-menu .updated { text-align: left; min-width: 0; padding: 0.7em 0; }
 .more-menu .btn.quiet { justify-content: flex-start; min-height: 44px; padding: 0; }
+/* The studio's wordmark in the toolbar's free space, right-aligned, quiet. It is a query container, so it measures the
+   space it is given and never asks for more: where that space is narrower than the mark with room around it, as on a
+   crowded toolbar, it hides instead of pushing the controls onto a second line. The About panel shows it at every width. */
+.credit { flex: 1 1 0; min-width: 0; container-type: inline-size; display: flex; justify-content: flex-end; }
+.credit-mark { display: flex; opacity: 0.7; border-radius: 4px; }
+.credit-mark:hover { opacity: 1; }
+.credit-mark img { height: 0.95em; width: auto; }
+@container (max-width: 12em) { .credit-mark { display: none; } }
 /* The toolbar's own sizes tighten so it stays on one line down to the phone layout at 700 px. */
 @media (max-width: 1023px) {
   .bar { font-size: 12px; padding-inline: 0.5rem; }
@@ -241,6 +249,12 @@ input[role="switch"]:focus-visible + .switch-ui { outline: 2px solid var(--ink);
 .modal h2 { font-size: 1.2em; margin-bottom: 0.5rem; }
 .sheet-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; flex-wrap: wrap; }
 .sheet-actions.start { justify-content: flex-start; }
+.about p { margin: 0 0 0.75rem; }
+.about-maker { display: flex; align-items: baseline; gap: 0.5em; }
+.about-wordmark { display: inline-flex; border-radius: 4px; }
+.about-wordmark img { height: 1.15em; width: auto; }
+.about-links { color: var(--muted); }
+.about a { color: inherit; }
 /* With no connection: a full-width line at the foot of the header, so the year below keeps all its room. */
 .offline-note { flex-basis: 100%; margin: 0; font-size: 0.92em; color: var(--muted); }
 .toast {

@@ -29,11 +29,14 @@ export interface HttpSource extends CalendarSource {
   isConnected(): Promise<boolean>;
   /** The Pro preorder, as the last session check gave it: null while none is open, false for a copy that doesn't sell Pro (and before the first check), which shows no Pro entry at all. */
   proOffer(): ProOffer | null | false;
+  /** This copy's own source code (SOURCE_URL), as the last session check gave it, or null. */
+  sourceUrl(): string | null;
 }
 
 export function createHttpSource(base = "", fetchImpl: typeof fetch = (...a) => fetch(...a)): HttpSource {
   let timeZone: string | undefined;
   let offer: ProOffer | null | false = false;
+  let source: string | null = null;
 
   async function get<T>(path: string, params: Record<string, string>): Promise<{ status: number; body: T }> {
     const qs = new URLSearchParams(params).toString();
@@ -89,11 +92,13 @@ export function createHttpSource(base = "", fetchImpl: typeof fetch = (...a) => 
         throw failure(err);
       }
       if (!res.ok) throw new TemporaryFailure(`HTTP ${res.status}`);
-      const body = (await res.json()) as { connected?: boolean; pro?: unknown; noPro?: unknown };
+      const body = (await res.json()) as { connected?: boolean; pro?: unknown; noPro?: unknown; source?: unknown };
       offer = body.noPro !== true && proOfferFromWire(body.pro);
+      source = typeof body.source == "string" && body.source.startsWith("https://") ? body.source : null;
       return body.connected === true;
     },
     proOffer: () => offer,
+    sourceUrl: () => source,
     async listCalendars(): Promise<SourceCalendar[]> {
       const { body } = await get<CalendarsResponse>("/api/calendars", {});
       if (isTimeZone(body.timeZone)) timeZone = body.timeZone;

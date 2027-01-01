@@ -21,14 +21,14 @@ One TypeScript app on Cloudflare Workers. The same Worker serves the pages and a
 
 | Folder | What's in it |
 | --- | --- |
-| `src/ui/` | The screens: the year grid for computers, the phone layout, the details card, the sheets |
+| `src/ui/` | The screens: the year grid for computers, the phone layout, the details card, the sheets, the About panel |
 | `src/core/` | The display rule, dates and time zones, the layout math |
 | `src/sync/` | The sync engine and the browser's event store |
 | `src/sources/types.ts` | The one interface every calendar source meets |
 | `src/sources/http/` | The browser's side of the API and the format it shares with the server |
 | `src/sources/google/` | Everything that knows about Google: sign-in, the Calendar API calls, the translation, the privacy notice, and a stand-in Google for the tests |
 | `src/server/` | The Worker: sign-in, sessions, the API, Pro, the Stripe webhook, the daily sweep, security headers, logs |
-| `public/` | The icons, the plain style for error pages, the home page's style and its sample year |
+| `public/` | The icons, the studio's wordmark, the plain style for error pages, the home page's style and its sample year |
 | `src/brand.ts`, `src/server/landing.ts`, `src/landing/` | The name and logo mark; the home page, the terms, the manifest and `robots.txt`; the sample year |
 | `scripts/` | Deploy, verify, the admin command for preorder records (`pro-records.ts`) and the tally (`poll-tally.ts`) |
 | `formal/` | A formal model of the preorder's writers, used to check the known races below |

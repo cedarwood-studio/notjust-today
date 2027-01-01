@@ -28,6 +28,8 @@ export interface YearDataClient {
   isConnected(): Promise<boolean>;
   /** The Pro preorder the last `isConnected` answer carried, null (none open), or false (a copy that doesn't sell Pro, or not asked yet): no Pro entry. */
   proOffer(): ProOffer | null | false;
+  /** This copy's own source code (SOURCE_URL) from the last `isConnected` answer, or null when the server named none. */
+  sourceUrl(): string | null;
   /** From this device's cache, for the first paint. Null when nothing is cached. `skip`: calendars switched off. */
   cached(range: TimeRange, skip?: ReadonlySet<string>): Promise<YearData | null>;
   /**
@@ -61,6 +63,7 @@ export function createHttpClient(opts: { source?: HttpSource; store?: EventStore
   return {
     isConnected: () => source.isConnected(),
     proOffer: () => source.proOffer(),
+    sourceUrl: () => source.sourceUrl(),
     async cached(range, skip) {
       const c = await (await getEngine()).cached(range, skip);
       return c && { ...c, failed: 0, timeZone: zoneOf(c.calendars) };
