@@ -8,7 +8,7 @@ import { log } from "./http";
 import { fingerprint, GONE_PREFIX, OK_PREFIX, PENDING_PREFIX, PRO_PREFIX, writePro } from "./pro-account";
 import { HOLD_KEY } from "./reconcile";
 import { checkoutOfPayment, checkRefund, listCheckouts, STRIPE_API_VERSION, stripeSettings, verifyCheckout } from "./stripe";
-import { COVERAGE_DAYS, CURSOR_KEY, MAX_DISPUTE_CHECKS, MAX_PAGES, MAX_REPAIRS, REPAIR_GAP_MS, runSweep } from "./sweep";
+import { COVERAGE_DAYS, CURSOR_KEY, MAX_DISPUTE_CHECKS, MAX_PAGES, MAX_REPAIRS, REPAIR_GAP_MS, runSweep, WALKS_KEY } from "./sweep";
 
 const LINK = "plink_1StubLink0123456789";
 const KEY = "rk_live_stubkey0123456789abcdef";
@@ -287,7 +287,7 @@ describe("the daily sweep", () => {
     expect(s.beats()).toEqual([`${BEAT}/fail`]);
   });
 
-  it("20 disputed charges whose disputes were won: no repair budget used, a clean run, ten read a day so all are read in two", async () => {
+  it("20 disputed charges whose disputes were won: no repair budget used, a clean run, ten read a run so all are read in two", async () => {
     const ss: Session[] = [];
     for (let i = 0; i < 20; i++) {
       const fp = await fpOf(`w${i}@example.com`);
@@ -307,7 +307,40 @@ describe("the daily sweep", () => {
       expect(byConsole.filter((c) => c.method === "error")).toEqual([]);
     }
     expect(seen.size).toBe(20);
-    expect(env.SESSIONS.writes).toEqual([]);
+    // The only writes: the count of finished walks, which moves the checks on to the next ten.
+    expect(env.SESSIONS.writes).toEqual([`put ${WALKS_KEY}`, `put ${WALKS_KEY}`]);
+  });
+
+  it("a walk over several runs with more disputed charges per run than the budget: every one is read within a few walks", async () => {
+    const n = MAX_PAGES * 100 + 50;
+    const base = OLD + 100_000;
+    // 20 disputed charges in each run's share of the walk (the first run's pages, and the second run's 51 checkouts).
+    const disputedAt = new Set([...Array.from({ length: 20 }, (_, k) => k), ...Array.from({ length: 20 }, (_, k) => MAX_PAGES * 100 + 10 + k)]);
+    const ss: Session[] = [];
+    for (let i = 0; i < n; i++) {
+      if (!disputedAt.has(i)) {
+        ss.push(failedBank(i, base - i));
+        continue;
+      }
+      const fp = await fpOf(`w${i}@example.com`);
+      await record(fp, i);
+      ss.push(session(i, fp, { disputed: true, created: base - i }, { created: base - i }));
+    }
+    const won = { disputes: { status: 200, body: { object: "list", has_more: false, data: [{ object: "dispute", charge: "x", status: "won" }] } } };
+    // One run a day: a walk takes two, so a slice chosen by the date would give each run's share the same ten every walk.
+    const day = 86_400_000;
+    const t0 = Math.floor(Date.now() / day) * day + 3_600_000;
+    const seen = new Set<string>();
+    const walks = Math.ceil(20 / MAX_DISPUTE_CHECKS);
+    for (let run = 0; run < walks * 2; run++) {
+      const s = stand(ss, won);
+      const r = await runSweep(env, { fetch: s.f, now: () => t0 + run * day, ...noSleep });
+      expect(r).toMatchObject({ outcome: "clean", counts: { disputesChecked: MAX_DISPUTE_CHECKS, disputesDeferred: 20 - MAX_DISPUTE_CHECKS, covered: 0 } });
+      for (const c of s.stripeCalls()) if (/\/v1\/checkout\/sessions\/cs_/.test(c.url)) seen.add(new URL(c.url).pathname);
+      expect(env.SESSIONS.map.has(CURSOR_KEY)).toBe(run % 2 === 0);
+    }
+    expect(seen.size).toBe(disputedAt.size);
+    expect(env.SESSIONS.map.get(WALKS_KEY)).toBe(String(walks));
   });
 
   it("disputed charges never take the repair budget: a missing payment behind 15 of them is repaired", async () => {

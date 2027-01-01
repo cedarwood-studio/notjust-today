@@ -12,7 +12,8 @@
 //
 // Bounds per run, so a run fits the Workers Free plan's 50 subrequests as well as Paid: at most MAX_PAGES Stripe pages
 // (a link with more is walked over several days from a stored time, `sweep:cursor`), MAX_REPAIRS repairs (one Stripe
-// read each), MAX_DISPUTE_CHECKS dispute checks on their own budget (two reads each; a different slice each day), each
+// read each), MAX_DISPUTE_CHECKS dispute checks on their own budget (two reads each; a different slice each walk, from a
+// count of finished walks, `sweep:walks`), each
 // prefix listed in at most MAX_LIST_CALLS calls, repairs at least REPAIR_GAP_MS apart (the store takes one write a second per key, and two repairs
 // can touch one account's record), and no repair started after RUN_DEADLINE_MS. A run that hits a bound says so loudly
 // and the next day's run carries on (every repair converges, so what was done stays done).
@@ -50,6 +51,8 @@ export const MAX_DISPUTE_CHECKS = 10;
 export const COVERAGE_DAYS = 7;
 /** Where a walk over several days stands: a time, never a checkout id. */
 export const CURSOR_KEY = "sweep:cursor";
+/** How many walks over the link have finished: which slice of the disputed checkouts a run reads. A number, nothing else. */
+export const WALKS_KEY = "sweep:walks";
 export const MAX_LIST_CALLS = 20;
 export const REPAIR_GAP_MS = 1100;
 export const RUN_DEADLINE_MS = 120_000;
@@ -186,6 +189,17 @@ async function readCursor(kv: KV): Promise<Cursor | null> {
   }
 }
 
+async function readWalks(kv: KV): Promise<number> {
+  let raw: string | null;
+  try {
+    raw = await kv.get(WALKS_KEY);
+  } catch {
+    throw new Stop("store");
+  }
+  const n = raw === null ? 0 : Number(raw);
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+}
+
 async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void>, now: () => number): Promise<Omit<SweepResult, "heartbeat">> {
   const started = now();
   const nowS = Math.floor(started / 1000);
@@ -294,12 +308,15 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
   }
 
   // The dispute checks: a charge stays marked disputed after its dispute is won, so most of these find the store already
-  // right. They don't count against the repair budget, and past MAX_DISPUTE_CHECKS a different slice is read each day,
-  // so every one is read within a few days. A key without Disputes read answers 403: the checks stop there, and the run
-  // says so once (`sweep.disputes_unreadable`) instead of failing.
+  // right. They don't count against the repair budget, and past MAX_DISPUTE_CHECKS the next slice is read each walk
+  // (`sweep:walks`, the finished walks), so every one is read within a few walks, however many runs a walk takes. A key
+  // without Disputes read answers 403: the checks stop there, and the run says so once (`sweep.disputes_unreadable`)
+  // instead of failing.
+  let walks: number | null = null;
   if (stoppedBy === null && disputed.length) {
     const n = Math.min(MAX_DISPUTE_CHECKS, disputed.length);
-    const from = (Math.floor(nowS / 86400) * MAX_DISPUTE_CHECKS) % disputed.length;
+    if (disputed.length > n) walks = await readWalks(kv);
+    const from = ((walks ?? 0) * MAX_DISPUTE_CHECKS) % disputed.length;
     const slice = Array.from({ length: n }, (_, k) => disputed[(from + k) % disputed.length]);
     counts.disputesDeferred = disputed.length - n;
     for (const [i, x] of slice.entries()) {
@@ -343,6 +360,16 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
     }
   }
   counts.walkDays = walkDays;
+  // A finished walk moves the dispute checks on to the next slice: one write when the walk took several runs or this run
+  // left disputes unread; none for a link that fits one run with every dispute read.
+  if (!truncated && (cursor || counts.disputesDeferred)) {
+    const next = (walks ?? (await readWalks(kv))) + 1;
+    try {
+      await kv.put(WALKS_KEY, String(next));
+    } catch {
+      throw new Stop("store");
+    }
+  }
 
   if (stoppedBy === "hold") return { outcome: "held", counts };
   if (stoppedBy === "bounds") return { outcome: "failed", stage: deadline ? "deadline" : "bounds", status: 0, counts };
