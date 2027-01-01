@@ -44,7 +44,7 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" | npx wrangler secret put TOKEN_KEY
 ```
 
-Set `SOURCE_URL` to the public address of your copy's code and the pages show a **Source** link to it. Left empty, they show none. The license asks a modified copy run for others to offer its source. `npm run deploy` checks those two settings, runs the tests and the build, and passes the commit it deploys (`COMMIT`), and the home page, privacy notice and terms then show a small "Version" label with its short hash, linked to that commit under `SOURCE_URL` when that is set. A copy deployed another way, and a local one, shows no label. After changing a setting, run `npm run deploy` again. [docs/handover.md](docs/handover.md), "Deploying it into your own accounts", walks through every click in Cloudflare and Google Cloud, and covers a custom domain.
+Set `SOURCE_URL` to the public address of your copy's code and the pages show a **Source** link to it. Left empty, they show none. The license asks a modified copy run for others to offer its source. `npm run deploy` checks those two settings, runs the tests and the build, and passes the commit it deploys (`COMMIT`), and the home page, privacy notice and terms then show a small "Version" label with its short hash, linked to that commit under `SOURCE_URL` when that is set. A copy deployed another way, and a local one, shows no label. After changing a setting, run `npm run deploy` again. [docs/self-hosting.md](docs/self-hosting.md) walks through every click in Cloudflare and Google Cloud, and covers a custom domain.
 
 ## How it works
 
@@ -62,7 +62,7 @@ The Google code sits in one folder, `src/sources/google/`, behind an interface a
 
 ## Security
 
-The sign-in is OAuth 2.0 with PKCE. The session cookie is HttpOnly, Secure, SameSite=Lax and host-only. Every page carries a strict Content-Security-Policy with no inline script and no third-party code. Each person sees only their own calendars, which the server tests check directly. [docs/handover.md](docs/handover.md), "Security", lists each measure and its test. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+The sign-in is OAuth 2.0 with PKCE. The session cookie is HttpOnly, Secure, SameSite=Lax and host-only. Every page carries a strict Content-Security-Policy with no inline script and no third-party code. Each person sees only their own calendars, which the server tests check directly. [docs/how-it-works.md](docs/how-it-works.md#security) lists each measure and its test. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Verify the hosted copy
 

@@ -41,7 +41,7 @@ The sweep is now built (`src/server/sweep.ts`; the model's header still calls it
 
 The Lean model and its fixture are unchanged: `settle()` decides as before (only one log line's level changed).
 
-`tla/check.sh` runs TLC once per question, each with its own small bounds, and prints whether the property held and, if not, the counterexample as plain steps (`tla/trace.py`). Each run names the result it expects, so the script exits non-zero when a result changes. The first runs are the control: the model must find the race `docs/handover.md` already documents (a refunded payment written back) before a clean result elsewhere means anything.
+`tla/check.sh` runs TLC once per question, each with its own small bounds, and prints whether the property held and, if not, the counterexample as plain steps (`tla/trace.py`). Each run names the result it expects, so the script exits non-zero when a result changes. The first runs are the control: the model must find the race `docs/how-it-works.md` already documents ("Known races") (a refunded payment written back) before a clean result elsewhere means anything.
 
 ```sh
 TLA2TOOLS=/path/to/tla2tools.jar tla/check.sh           # every run (about 15 minutes on 2 cores)

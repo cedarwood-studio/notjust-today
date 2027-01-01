@@ -13,4 +13,4 @@ npm run typecheck && npm run build && npm run size
 npm run dev                       # the app at http://localhost:8787, against the stand-in Google
 ```
 
-The code's layout, the tests for each acceptance check, and the settings are in [docs/handover.md](docs/handover.md).
+The code's layout and the tests for each acceptance check are in [docs/how-it-works.md](docs/how-it-works.md), and the settings in [docs/self-hosting.md](docs/self-hosting.md).
