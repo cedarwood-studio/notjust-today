@@ -118,3 +118,29 @@ test("phone: no wordmark in the header; About opens from the More sheet with the
   await expect(more(page)).toBeFocused();
   await ctx.close();
 });
+
+test("a year opened from the cache before the session check answers asks again when the connection is back, and About then links this copy's source", async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize(VIEWPORTS.laptop);
+  // The next opening's session check finds no connection; the year this device holds is drawn anyway.
+  let up = false;
+  await page.route("**/api/session", async (route) => {
+    if (!up) return route.abort("internetdisconnected");
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), source: "https://git.example.test/my-copy" } });
+  });
+  await page.reload();
+  await expect(page.locator(".row").first()).toBeVisible();
+  await more(page).click();
+  await page.locator(".more-menu").getByRole("button", { name: "About" }).click();
+  await outLink(about(page), "Source code", "https://github.com/cedarwood-studio/notjust-today");
+  await page.keyboard.press("Escape");
+
+  up = true;
+  const asked = page.waitForResponse("**/api/session");
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await asked;
+  await more(page).click();
+  await page.locator(".more-menu").getByRole("button", { name: "About" }).click();
+  await outLink(about(page), "Source code", "https://git.example.test/my-copy");
+});

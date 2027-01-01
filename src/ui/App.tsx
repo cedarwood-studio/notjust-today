@@ -35,6 +35,9 @@ export function App({ client }: { client: YearDataClient }) {
   const [offer, setOffer] = useState<ProOffer | null | false>(false);
   // The session check never reached the server: the year shows from this device, saying so.
   const [offline, setOffline] = useState(false);
+  // The session check has answered. Until it does, a year opened from this device's cache lacks what the answer carries
+  // (the Pro offer, this copy's source link), so the check below asks again.
+  const [answered, setAnswered] = useState(false);
   useEffect(() => {
     // A device that holds a year draws it straight away, while the server is asked whether this browser is still
     // signed in; if it is not, the cache is cleared and the connect screen shows. Saves a round trip on every open.
@@ -55,6 +58,7 @@ export function App({ client }: { client: YearDataClient }) {
     client.isConnected().then(
       (on) => {
         answered = true;
+        setAnswered(true);
         setOffer(client.proOffer());
         if (!on) client.forget().catch(() => {});
         setStatus(on ? "connected" : "disconnected");
@@ -78,13 +82,14 @@ export function App({ client }: { client: YearDataClient }) {
   // On the connect screen, ask again whenever the window comes back. Sign-in can finish somewhere other than this
   // window: an app on the home screen can hand the calendar service's pages to a browser tab, and the session cookie
   // set there is this app's too. Without this the app would sit on the connect screen until it was closed and reopened.
+  // A year opened from the cache before any answer asks the same way, until one answer comes.
   useEffect(() => {
-    if (status !== "disconnected" && status !== "ended") return;
+    if (status === "checking" || (status === "connected" && answered)) return;
     let busy = false;
     const check = () => {
       if (busy || document.visibilityState === "hidden") return;
       busy = true;
-      client.isConnected().then((on) => { setOffline(false); if (on) { setOffer(client.proOffer()); setStatus("connected"); } }, () => {}).finally(() => (busy = false));
+      client.isConnected().then((on) => { setOffline(false); if (on) { setAnswered(true); setOffer(client.proOffer()); setStatus("connected"); } }, () => {}).finally(() => (busy = false));
     };
     document.addEventListener("visibilitychange", check);
     window.addEventListener("focus", check);
@@ -96,7 +101,7 @@ export function App({ client }: { client: YearDataClient }) {
       window.removeEventListener("pageshow", check);
       window.removeEventListener("online", check);
     };
-  }, [client, status]);
+  }, [client, status, answered]);
   if (status === "checking") return <main class="connect" aria-busy="true" />;
   if (status !== "connected") return <ConnectScreen ended={status === "ended"} offline={offline} />;
   return (
