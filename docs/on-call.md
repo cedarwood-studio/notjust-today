@@ -35,7 +35,8 @@ The calendar itself doesn't depend on any of this: whatever fails here, everyone
 | `stripe.webhook` with `outcome` `unconfigured` (503) | `STRIPE_WEBHOOK_SECRET` isn't set | The owner sets it ([owner.md](owner.md#the-stripe-webhook)) | Stripe retries for up to three days |
 | `stripe.webhook_refused`, `reason` `mismatch` | The secret set isn't this endpoint's | The owner pastes the right signing secret | Same |
 | `stripe.webhook` with `outcome` `unavailable` (503) | The Stripe key or `PRO_LINK_ID`, Stripe itself, or the store failed | Check the key and Stripe's status | Stripe's next retry |
-| `pro.verify_unavailable`, `pro.refund_check_unavailable`, `pro.dispute_check_unavailable`, `pro.pending_check_unavailable` | A Worker read of Stripe failed (the status is logged; 0 is a timeout) | See "When the Stripe key fails" | At the buyer's next use of the app, once 10 minutes have passed since the cause was fixed; the daily sweep covers a buyer who doesn't come back |
+| `pro.verify_unavailable` | The thanks page couldn't confirm a new payment with Stripe (the status is logged; 0 is a timeout). The buyer saw "Couldn't confirm your payment yet" | See "When the Stripe key fails" | By the webhook's retry, the buyer reloading the thanks page, or the daily sweep; `sync` it if it is still missing after that |
+| `pro.refund_check_unavailable`, `pro.dispute_check_unavailable`, `pro.pending_check_unavailable` | A recheck of an existing record failed (the status is logged; 0 is a timeout) | See "When the Stripe key fails" | At the buyer's next use of the app from 10 minutes after the failed check; the daily sweep covers a buyer who doesn't come back |
 | `store.write_refused`, `pro.store_unavailable` | The store refused a write, usually the free plan's 1,000 writes a day | The visitor saw "try again in a minute"; if it lasts, check the day's write count in the KV dashboard | The webhook or a reload finishes it |
 | A buyer writes that they paid but see "Preorder Pro" | The webhook hasn't landed, or they paid through the bare link | Look for the payment in Stripe: if it names no account it is `unlinked` (check and refund as above); if it does, `sync` it | Usually within seconds (webhook) or by the next sweep |
 | A buyer paid twice | The Payment Link can't refuse a repeat buyer | The owner refunds the second payment | No |
@@ -63,19 +64,24 @@ Some findings the sweep reports every day and never clears. These need a person:
 
 ### Is an unlinked payment already linked?
 
-Before anyone refunds a payment that names no account, check it isn't already on a buyer's paid record. Take its Checkout Session id (`cs_live_...`, on the payment's page in Stripe) and run:
+Before anyone refunds a payment that names no account, check it isn't already on a buyer's paid record. Take its Checkout Session id (`cs_live_...`, on the payment's page in Stripe), and run these one at a time, with `<id>` the `SESSIONS` id in the `demo` block of `wrangler.jsonc`:
 
 ```sh
-printf '%s' cs_live_... | sha256sum | head -c 16; echo   # the payment's 16-character prefix
-npx wrangler kv key list --namespace-id <id> --remote --prefix pro: | grep <prefix>   # <id>: the SESSIONS id in the demo block of wrangler.jsonc
+P=$(printf '%s' cs_live_... | sha256sum | head -c 16); echo "$P"   # the payment's 16-character prefix
+npx wrangler kv key list --namespace-id <id> --remote --prefix pro: > records.json; echo "exit $?"
+jq -r --arg p "$P" '.[] | select(.metadata.s == "paid" and (.metadata.h | split(",") | index($p))) | .name' records.json
 ```
 
-A line printed means the payment is on that record: leave it. Nothing printed means it is linked to no one, and the refund is the remedy.
+- **The listing must print `exit 0`.** Anything else means the listing failed and `records.json` says nothing: stop, fix the cause (usually the token), and run it again. Never read a failed listing as "not linked".
+- **A `pro:` name printed** means the payment is on a paid record: leave it, and refund nothing.
+- **Nothing printed after `exit 0`** means it is on no paid record, and the refund is the remedy. A record in another state (an old `claimed` one) gives no Pro and doesn't count as linked.
+
+Each `pro:` entry in the listing carries `metadata.s`, the record's state, and `metadata.h`, the 16-character prefixes of its payments joined by commas (`writePro` in `src/server/pro-account.ts`).
 
 ### What the sweep doesn't catch
 
 - **A lost dispute on a payment linked by hand.** The sweep re-checks disputes only for payments that name an account, so a lost dispute on a hand-linked payment stays on the record while the run reports clean ([issue 10](https://github.com/cedarwood-studio/notjust-today/issues/10)). The account keeps Pro through its other payment either way. When Stripe shows such a dispute lost, `sync` that checkout with the dispute in its input (add `.dispute` to the expansion).
-- **Which payment is "newest".** The refund check (at most once a day, when the buyer uses the app) asks Stripe only about the payment added to the record last. A payment the sweep restored becomes that one even if it is older ([issue 9](https://github.com/cedarwood-studio/notjust-today/issues/9)), so a refund of the buyer's real newest payment is caught by the next sweep instead.
+- **Which payment is "newest".** The refund check (at most once a day, when the buyer uses the app) asks Stripe only about the payment added to the record last. A payment the sweep restored becomes that one even if it is older ([issue 9](https://github.com/cedarwood-studio/notjust-today/issues/9)), so a refund of the buyer's real newest payment is caught by the daily sweep instead (on a long link, see "When the sweep runs out of room"; `reconcile` applies it sooner).
 
 ### The heartbeat and the hold
 
@@ -92,7 +98,7 @@ If `STRIPE_READ_KEY` is missing, revoked, short of a permission, rate limited, o
 
 - Nothing is recorded, removed or changed, apart from the time of the check. Everyone's calendar works, and a buyer who has Pro keeps it.
 - No new preorder is offered while the key is missing. A buyer arriving from a payment sees "Couldn't confirm your payment yet" (503), and the webhook records it once the key is back.
-- The refund check and the check of a bank payment still clearing keep the record as it is and ask again at the buyer's next use of the app once 10 minutes have passed. A buyer who doesn't come back is covered by the daily sweep.
+- The refund check and the check of a bank payment still clearing keep the record as it is and ask again at the buyer's next use of the app, from 10 minutes after the failed check. A buyer who doesn't come back is covered by the daily sweep.
 - One log line with the HTTP status.
 
 Once the key is back or the permission added, the next check uses it, with no deploy: the buyer's next use of the app, or the daily sweep. A missing Disputes permission affects only disputed payments.

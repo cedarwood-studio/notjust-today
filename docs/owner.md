@@ -50,11 +50,13 @@ Only needed when the endpoint is new, or Stripe disabled it after three days of 
 4. Payload style: **Snapshot** (not Thin). API version: leave the account default. Create it.
 5. On the endpoint's page, reveal the **Signing secret** (`whsec_...`) and set it as the secret `STRIPE_WEBHOOK_SECRET` right away. Until it is set, deliveries get 503 and Stripe retries them, so nothing is lost, but Stripe may email about failures.
 
-It worked when, after the next real payment, the endpoint's **Event deliveries** list shows **200** for `checkout.session.completed` and the Worker's log (**Workers & Pages > notjust-today > Observability**) has a `stripe.webhook` line with `outcome` `recorded` (`pending` for a bank payment). A 200 alone isn't proof: `outcome` `ignored` means the payment's link isn't the one in `PRO_LINK_ID`. Stripe has no test button for a live endpoint, so the first real payment is the check. A **400** means the secret pasted isn't this endpoint's; a **503** means it isn't set.
+It worked when, after the next real payment, the endpoint's **Event deliveries** list shows **200** for `checkout.session.completed` and the Worker's log (**Workers & Pages > notjust-today > Observability**) has a `stripe.webhook` line with `outcome` `recorded` (`pending` for a bank payment). `outcome` `nothing` is also fine when the thanks page recorded the payment a moment earlier, as long as the buyer's record holds the payment (on-call can check with the search in [Is an unlinked payment already linked?](on-call.md#is-an-unlinked-payment-already-linked), which works for any payment). A 200 alone isn't proof: `outcome` `ignored` means the payment's link isn't the one in `PRO_LINK_ID`. Stripe has no test button for a live endpoint, so the first real payment is the check. A **400** means the secret pasted isn't this endpoint's; a **503** means it isn't set.
 
 ## Refund a payment
 
-**Stripe dashboard > Payments**, open the payment, **Refund**, the full amount. That is all: within seconds the webhook removes the preorder, its vote and its idea, and the buyer sees "Preorder Pro" again. A partial refund leaves Pro in place.
+**Stripe dashboard > Payments**, open the payment, **Refund**, the full amount. For a payment made from inside the app that is all: within seconds the webhook removes the preorder, its vote and its idea, and the buyer sees "Preorder Pro" again. A partial refund leaves Pro in place.
+
+A payment that was linked by hand to a buyer's record (one that names no account) is different: the refund removes nothing by itself, and the sweep then reports it as `needsSync`. After refunding it, have on-call [`sync` that checkout](on-call.md#the-admin-command).
 
 Refund when a buyer asks and when someone paid twice. When the logs show `pro.paid_unlinked` or the sweep reports `unlinked` (a payment that names no account, made through the bare link), first have on-call [check it isn't already linked](on-call.md#is-an-unlinked-payment-already-linked) to the buyer's record. If it is, don't refund it: the buyer is keeping it. If it isn't, refund it, and the buyer can preorder from inside the app.
 
