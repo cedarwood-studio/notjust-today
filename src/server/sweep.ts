@@ -322,7 +322,8 @@ async function sweepOnce(env: Env, f: Fetch, sleep: (ms: number) => Promise<void
     for (const [i, x] of slice.entries()) {
       const r = await settleOne(x);
       if ("stop" in r) {
-        if (r.stop === "hold") stoppedBy = "hold";
+        stoppedBy = r.stop === "hold" ? "hold" : "bounds";
+        deadline = r.stop === "deadline";
         counts.disputesDeferred += n - i;
         break;
       }

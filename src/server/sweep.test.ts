@@ -384,6 +384,26 @@ describe("the daily sweep", () => {
     expect(r).toMatchObject({ outcome: "failed", stage: "deadline", counts: { settled: 1, deferred: 1 } });
   });
 
+  it("the deadline reached during the dispute checks fails the run too; leaving disputes for the budget alone does not", async () => {
+    const ss: Session[] = [];
+    for (let i = 0; i < MAX_DISPUTE_CHECKS + 2; i++) {
+      const fp = await fpOf(`d${i}@example.com`);
+      await record(fp, i);
+      ss.push(session(i, fp, { disputed: true }));
+    }
+    const won = { disputes: { status: 200, body: { object: "list", has_more: false, data: [{ object: "dispute", charge: "x", status: "won" }] } } };
+    const budget = await runSweep(env, { fetch: stand(ss, won).f, ...noSleep });
+    expect(budget).toMatchObject({ outcome: "clean", counts: { disputesChecked: MAX_DISPUTE_CHECKS, disputesDeferred: 2 } });
+
+    let t = Date.now();
+    const s = stand(ss, won);
+    const late = await runSweep(env, { fetch: s.f, now: () => t, sleep: async () => void (t += 121_000) });
+    expect(late).toMatchObject({ outcome: "failed", stage: "deadline", counts: { disputesChecked: 1, disputesDeferred: MAX_DISPUTE_CHECKS + 1 } });
+    expect(s.beats()).toEqual([`${BEAT}/fail`]);
+    // The count of finished walks still moves on.
+    expect(env.SESSIONS.map.get(WALKS_KEY)).toBe("2");
+  });
+
   it("a deletion whose hold reads as absent (a cached 'not found') while the sweep repairs: the worst case, a deleted payment written back, is taken off by the next run", async () => {
     const a = await fpOf("deleted@example.com");
     const b = await fpOf("other@example.com");
