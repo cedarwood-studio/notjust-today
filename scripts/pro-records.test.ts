@@ -1606,12 +1606,16 @@ describe("the Worker's daily sweep: the deletion hold and reconcile's exit code"
     const fp = await fingerprint("k", "buyer@example.com");
     const { w, io } = setup({ "l.json": listingOf(sessionOf(ID_A, fp)) });
     const waits: number[] = [];
+    const notes = (io.lock as ReturnType<typeof fakeLock>).notes;
     io.sleep = async (ms) => {
       waits.push(ms);
       expect(w.writes).toEqual([`put ${HOLD_KEY}`]);
+      // The deletion's time is noted after the wait, as delete <cs_id> does.
+      expect(notes).toEqual([]);
     };
     expect(await runCommand(["delete", fp, "--sessions", "l.json", "--link", LINK, "--namespace-id", NS], io)).toBe(0);
     expect(waits).toEqual([HOLD_WAIT_S * 1000]);
+    expect(notes.length).toBe(2);
     expect(w.writes[0]).toBe(`put ${HOLD_KEY}`);
     expect(w.writes[1]).toBe(`put gone:${await sha256hex(ID_A)}`);
     // Written again at the end, so the hold lasts its full time after the deletion's last write.

@@ -283,12 +283,12 @@ async function runVerb(verb: string, target: string | undefined, args: string[],
     try {
       n = await deleteAccountData(kv, target, sessions, {
         ...(allowed ? { unlistedOk: new Set(allowed.split(",")) } : {}),
-        // Noted before the first write as well as after the last: a run that starts while this one deletes also waits. A
-        // request refused before it wrote anything isn't noted, and doesn't hold the sweep.
+        // Noted after the hold's wait, before the first deletion, as well as after the last write: a run that starts while
+        // this one deletes also waits. A request refused before it wrote anything isn't noted, and doesn't hold the sweep.
         beforeWrite: async () => {
           if (dry) return;
-          io.lock.noteDelete(nowS());
           await holdSweep(kv, io);
+          io.lock.noteDelete(nowS());
         },
       });
     } catch (err) {
