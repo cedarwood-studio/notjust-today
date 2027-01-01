@@ -57,8 +57,10 @@ export function proOffer(env: Env): ProOffer | null {
   const price = typeof env.PRO_PRICE === "string" ? env.PRO_PRICE.trim() : "";
   const shipsBy = typeof env.PRO_SHIPS_BY === "string" ? env.PRO_SHIPS_BY.trim() : "";
   if (!url || url.length > 500 || !price || price.length > 40 || !MONTH_YEAR.test(shipsBy)) return null;
+  // The app's check (isProLink, src/sources/http/wire.ts) takes only a lowercase https:// link, so this does too.
+  if (!url.startsWith("https://")) return null;
   try {
-    if (new URL(url).protocol !== "https:") return null;
+    new URL(url);
   } catch {
     return null;
   }

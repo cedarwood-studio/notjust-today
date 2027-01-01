@@ -577,8 +577,9 @@ describe("the home page and the terms", () => {
     // Settings without a way to confirm a payment don't open the preorder, so the home page doesn't state it either.
     Object.assign(env, OFFER_NO_STRIPE);
     expect(await (await call("/")).text()).toBe(before);
-    // Nor does a partial Stripe setting: the app can't sell, so there is no button for the copy to point at.
-    for (const partial of [{ PRO_LINK_ID: "" }, { STRIPE_READ_KEY: "" }, { PRO_LINK_ID: "plink_?" }]) {
+    // Nor does a partial Stripe setting: the app can't sell, so there is no button for the copy to point at. Nor a link
+    // the app would refuse (its check takes only a lowercase https://).
+    for (const partial of [{ PRO_LINK_ID: "" }, { STRIPE_READ_KEY: "" }, { PRO_LINK_ID: "plink_?" }, { PRO_URL: "HTTPS://buy.example.test/pro" }]) {
       Object.assign(env, OFFER, partial);
       expect(await (await call("/")).text()).toBe(before);
     }
