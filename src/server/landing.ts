@@ -8,6 +8,7 @@
 import type { Env } from "./env";
 import { APP_DESCRIPTOR, APP_NAME, APP_SHORT_NAME, markSvg } from "../brand";
 import { deployedCommit, sourceLinks } from "./http";
+import type { ProOffer } from "../sources/http/wire";
 import { preorderTermsHtml, proOffer, sellsPro } from "./pro";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -82,16 +83,19 @@ function footer(s: SiteSettings, smallPrint: string): string {
 </footer>`;
 }
 
-function proSection(s: SiteSettings): string {
+function proSection(s: SiteSettings, offer: ProOffer | null): string {
   const ideas = `<p>The first thing planned for it is connecting more than one Google account, so work and personal calendars share one year. Apple and Outlook calendars, and calendar files and feeds for desktop calendars like Thunderbird and Evolution, are options after that.</p>
 <p>Once a calendar is connected, you can vote on which comes first.</p>`;
   const mail = `<a href="mailto:${esc(s.contact)}">${esc(s.contact)}</a>`;
-  // The preorder (PRO_URL) is offered only inside the signed-in app (src/server/pro.ts), never here, so this
-  // section reads the same whatever the settings.
+  // With the preorder open (proOffer), the section states the offer from the same settings as the app and the terms, and
+  // points to the app for it. The payment link itself opens only from the signed-in app (src/server/pro.ts), never here.
+  const body = offer
+    ? `<p>${esc(APP_NAME)} is free. Pro is a paid upgrade that isn't available yet. Its first feature connects more than one Google account, so work and personal calendars share one year. Pro is set to ship by the end of ${esc(offer.shipsBy)}.</p>
+<p>A preorder is ${esc(offer.price)} and covers the first year of Pro, starting the day it ships. Until then, a preorder is refunded in full on request. Preorders also get a vote on what you want most from Pro. To preorder, connect a calendar, then press Preorder Pro.</p>`
+    : `<p>A paid upgrade, Pro, is planned.</p>\n${ideas}`;
   return `<section class="pro" aria-labelledby="pro">
 <h2 id="pro">${esc(APP_NAME)} Pro</h2>
-<p>A paid upgrade, Pro, is planned.</p>
-${ideas}
+${body}
 <p>Questions about Pro go to ${mail}.</p>
 </section>`;
 }
@@ -113,7 +117,8 @@ function shell(title: string, description: string, indexable: boolean, body: str
 }
 
 /** The home page a browser without a session sees. */
-export function landingHtml(s: SiteSettings, smallPrint: string): string {
+/** `offer`: the open preorder (proOffer), or null. */
+export function landingHtml(s: SiteSettings, smallPrint: string, offer: ProOffer | null = null): string {
   const name = esc(APP_NAME);
   return shell(
     `${APP_NAME}${s.label ? ` (${s.label})` : ""}: the whole year on one screen`,
@@ -137,7 +142,7 @@ export function landingHtml(s: SiteSettings, smallPrint: string): string {
 <div><h2>Read only</h2><p>${name} asks Google for two read-only permissions: the list of calendars, and the events on them. Neither one lets it add, change or delete anything.</p></div>
 <div><h2>Events stay in the browser</h2><p>The events are kept in the browser on the device, so the year draws at once next time. The server passes them along and keeps none of them. To keep the year up to date, it keeps only the access Google grants, encrypted, and Disconnect deletes it along with the browser's copy.</p></div>
 </section>
-${s.sellsPro ? proSection(s) : ""}
+${s.sellsPro ? proSection(s, offer) : ""}
 </main>
 ${footer(s, smallPrint)}`,
   );

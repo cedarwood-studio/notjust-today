@@ -13,8 +13,8 @@
 // PRO_LINK_ID set it then records nothing new (the thanks page says it couldn't confirm) and keeps every record as it is.
 //
 // Where it shows: in the signed-in app only (src/ui/ProPoll.tsx, from /api/session), on the thanks page Stripe
-// sends the buyer back to (/pro/thanks, below), and as paragraphs in the terms and the privacy notice. Never on the
-// home page.
+// sends the buyer back to (/pro/thanks, below), and as paragraphs in the terms and the privacy notice. The home page's
+// Pro section states the offer and points to the app (src/server/landing.ts); it never links to the payment.
 //
 // Every sentence must stay true to the code and to the refund promise.
 

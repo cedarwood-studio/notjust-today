@@ -566,17 +566,30 @@ describe("the home page and the terms", () => {
     expect(res.headers.get("vary")).toContain("cookie");
   });
 
-  it("the home page never offers the preorder: with the Pro settings set it reads the same", async () => {
+  it("the home page states the open preorder from its settings, and never links to the payment", async () => {
     const before = await (await call("/")).text();
     expect(before).toContain("A paid upgrade, Pro, is planned.");
     expect(before).toContain("more than one Google account");
     expect(before).toContain("Apple and Outlook calendars");
     expect(before).not.toContain("poster");
     expect(before).not.toContain("Preorder Pro");
+    expect(before).not.toContain("$19");
+    // Settings without a way to confirm a payment don't open the preorder, so the home page doesn't state it either.
+    Object.assign(env, OFFER_NO_STRIPE);
+    expect(await (await call("/")).text()).toBe(before);
     Object.assign(env, OFFER);
     const after = await (await call("/")).text();
-    expect(after).toBe(before);
+    const pro = after.slice(after.indexOf('<section class="pro"'), after.indexOf("</section>", after.indexOf('<section class="pro"')));
+    expect(pro).toContain("A preorder is $19");
+    expect(pro).toContain("by the end of February 2027");
+    expect(pro).toContain("refunded in full on request");
+    expect(pro).toContain("Preorder Pro");
+    expect(pro).not.toContain("is planned");
+    expect(pro).not.toContain("you can vote on which comes first");
     expect(after).not.toContain("buy.example.test");
+    expect(after).not.toMatch(/<a [^>]*class="btn[^"]*"[^>]*>[^<]*Pro/);
+    // Only the Pro section changes.
+    expect(after.replace(pro, "")).toBe(before.replace(before.slice(before.indexOf('<section class="pro"'), before.indexOf("</section>", before.indexOf('<section class="pro"'))), ""));
     // With the switch off, the section is gone (src/server/server.test.ts, "a copy that doesn't sell Pro").
     env.PRO_PREORDER = "off";
     const off = await (await call("/")).text();
@@ -4607,8 +4620,9 @@ describe("the hosted settings (PRO_PREORDER on)", () => {
   // removed: with nothing to confirm a payment the preorder no longer opens, so its session, start, thanks, vote, terms and privacy
   // answers are now those of a closed preorder (session, start, thanks and vote match "nokey"; terms and privacy differ from it only by the
   // extra settings that state carries). Before: the offer was open and the thanks page took any well-formed id.
+  // "full.home" changed on purpose when the home page began stating the open preorder in its Pro section; the other two homes are unchanged.
   const GOLDEN: Record<string, string> = {
-    "full.home": "200 97e9e0b1e93bb103",
+    "full.home": "200 b6ed301a93f70933",
     "full.privacy": "200 ac1a14c992be4950",
     "full.terms": "200 9729639d9c59cfee",
     "full.healthz": "200 eb838a7102681847",

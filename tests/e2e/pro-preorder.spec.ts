@@ -149,15 +149,15 @@ test("a link without its reference gets a plain page; another site can't vote", 
   expect(forged.status()).toBe(403);
 });
 
-test("the home page stays the same; the terms and the privacy notice carry the preorder's paragraphs", async ({ page, request }) => {
+test("the home page states the preorder without linking to it; the terms and the privacy notice carry its paragraphs", async ({ page, request }) => {
   await page.goto("/");
   const pro = page.locator("section.pro");
-  await expect(pro).toContainText("A paid upgrade, Pro, is planned.");
+  await expect(pro).toContainText("A preorder is $19");
+  await expect(pro).toContainText("by the end of February 2027");
+  await expect(pro).not.toContainText("is planned");
+  // The payment opens only from the signed-in app, never from the home page.
   await expect(page.locator(`a[href="${PRO_URL}"]`)).toHaveCount(0);
-  // The home page never offers the preorder; with it open, it reads exactly as it does closed.
-  const home = await (await request.get(`${BASE}/`)).text();
-  const closed = await (await request.get("http://localhost:8787/")).text();
-  expect(home).toBe(closed);
+  await expect(pro.locator("a.btn")).toHaveCount(0);
   const terms = await (await request.get("/terms")).text();
   expect(terms).toContain("one payment of $19, made through Stripe");
   expect(terms).toContain("by the end of February 2027");
