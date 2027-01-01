@@ -14,9 +14,10 @@ For someone running their own copy of Not Just Today from this repository, on th
 1. `git clone https://github.com/cedarwood-studio/notjust-today.git` and `cd notjust-today`.
 2. Install Node.js 24 if you don't have it, then run `npm ci`.
 3. Sign in to Cloudflare from the terminal: `npx wrangler login`. A browser window opens; allow access.
-4. In `wrangler.jsonc`, under `vars`, set `PRIVACY_OPERATOR` (your name or business) and `PRIVACY_CONTACT` (an email address you read). The privacy notice at `/privacy` and the terms at `/terms` name whoever runs the copy, and `npm run deploy` refuses while these are placeholders. Also update the date at the top of `src/sources/google/privacy.ts`. If you change what the app reads, stores or deletes, change that text in the same commit.
+4. In `wrangler.jsonc`, under `vars`, set `PRIVACY_OPERATOR` (your name or business) and `PRIVACY_CONTACT` (an email address you read). The privacy notice at `/privacy` and the terms at `/terms` name whoever runs the copy, and `npm run deploy` refuses while these are placeholders. Set `UPDATED` at the top of `src/sources/google/privacy.ts` to today's date, in the same form (for example `"January 5, 2027"`). If you change what the app reads, stores or deletes, change that text in the same commit.
+5. Update the test that holds each page's exact bytes, since the date just changed the privacy page and `npm run deploy` runs the tests. Run `npm test`: the test "serves every page and answer byte for byte as before" fails and shows which entries changed (the `.privacy` ones) and their new values. Copy those new values into `GOLDEN` in `src/server/server.test.ts`, and run `npm test` again until it passes.
 
-To rename your copy, the name, home-screen label and logo mark are in `src/brand.ts`.
+To rename your copy, the name, home-screen label and logo mark are in `src/brand.ts`. The tests check the name in several places (`grep -rn "Not Just Today" src tests` finds them), so update those and the page bytes as in step 5 above, and run `npm test` and `npm run test:e2e`, before `npm run deploy`.
 
 ## 3. Google Cloud
 

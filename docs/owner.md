@@ -8,9 +8,11 @@ Before pasting any secret, pause any screen share.
 
 The hosted copy is deployed only by this repository's **Deploy** workflow, from `master`.
 
-1. On GitHub, open the commit on `master` you want live and check its `test` check is green. The workflow refuses a commit without one.
+A run always deploys the newest commit on `master` at the moment it is started; it can't pick an older one. To put an older version back, use a [rollback](on-call.md#rolling-back) instead.
+
+1. On GitHub, check the newest commit on `master` is the one you want live and its `test` check is green. The workflow refuses a commit without one.
 2. **Actions > Deploy > Run workflow**, branch `master`, **Run workflow**.
-3. The run waits for approval of the `production` environment. Open the run, **Review deployments**, tick `production`, **Approve and deploy**.
+3. The run waits for approval of the `production` environment. Open the run and check the commit it shows is the one you expect, then **Review deployments**, tick `production`, **Approve and deploy**. If `master` moved on since you checked, reject it and start again.
 
 It worked when the run ends green: its last step checks the live site serves exactly what that commit builds. `https://notjust.today/healthz` then shows the commit's first 12 characters. If the last step fails, see [Rolling back](on-call.md#rolling-back).
 
@@ -48,13 +50,13 @@ Only needed when the endpoint is new, or Stripe disabled it after three days of 
 4. Payload style: **Snapshot** (not Thin). API version: leave the account default. Create it.
 5. On the endpoint's page, reveal the **Signing secret** (`whsec_...`) and set it as the secret `STRIPE_WEBHOOK_SECRET` right away. Until it is set, deliveries get 503 and Stripe retries them, so nothing is lost, but Stripe may email about failures.
 
-It worked when the endpoint's **Event deliveries** list shows **200** for the next `checkout.session.completed`. Stripe has no test button for a live endpoint, so the first real payment is the check. A **400** means the secret pasted isn't this endpoint's; a **503** means it isn't set.
+It worked when, after the next real payment, the endpoint's **Event deliveries** list shows **200** for `checkout.session.completed` and the Worker's log (**Workers & Pages > notjust-today > Observability**) has a `stripe.webhook` line with `outcome` `recorded` (`pending` for a bank payment). A 200 alone isn't proof: `outcome` `ignored` means the payment's link isn't the one in `PRO_LINK_ID`. Stripe has no test button for a live endpoint, so the first real payment is the check. A **400** means the secret pasted isn't this endpoint's; a **503** means it isn't set.
 
 ## Refund a payment
 
 **Stripe dashboard > Payments**, open the payment, **Refund**, the full amount. That is all: within seconds the webhook removes the preorder, its vote and its idea, and the buyer sees "Preorder Pro" again. A partial refund leaves Pro in place.
 
-Refund when a buyer asks, when someone paid twice, and when the logs show `pro.paid_unlinked` or the sweep reports `unlinked` (someone paid through the bare link, so the payment names no account; once refunded, they can preorder from inside the app).
+Refund when a buyer asks and when someone paid twice. When the logs show `pro.paid_unlinked` or the sweep reports `unlinked` (a payment that names no account, made through the bare link), first have on-call [check it isn't already linked](on-call.md#is-an-unlinked-payment-already-linked) to the buyer's record. If it is, don't refund it: the buyer is keeping it. If it isn't, refund it, and the buyer can preorder from inside the app.
 
 ## The Payment Link
 
@@ -88,6 +90,8 @@ Google's Calendar API quota page says that from February 1, 2027, "AI agents or 
 
 A lost `ACCOUNT_KEY` can't be recovered, so the stored copy matters. To check it matches the live key without revealing either, compare eight characters:
 
+This works only while the preorder is on and `ACCOUNT_KEY` is set; otherwise the address answers 404.
+
 1. Signed in to the app in a browser, open `https://notjust.today/api/key-check`. It answers `{"check":"1a2b3c4d"}`.
 2. In a terminal, run the line below, paste the key exactly as stored (the base64 text) at the silent prompt, and press Enter:
 
@@ -101,7 +105,7 @@ The same eight characters mean the copy is right.
 
 The hosted copy sells Pro while `"PRO_PREORDER": "on"` is in the `demo` block of `wrangler.jsonc`.
 
-- **To turn it off:** change it to `"off"` in a pull request to `master`, merge it, deploy ("Approve a deploy"), and deactivate the Payment Link in Stripe. Records already written stay, and show again when it's next turned on.
+- **To turn it off:** first deactivate the Payment Link in Stripe (**Payment links**, the link, **Deactivate**), so no one can start a payment the app will no longer take. Then change `PRO_PREORDER` to `"off"` in a pull request to `master`, merge it, and deploy ("Approve a deploy"). Once off, the webhook answers 404 and the daily sweep stops, so a bank payment still clearing (`npm run pro:records -- list` counts them) is recorded only when the preorder is next on; refund it if it won't be. Records already written stay, and show again when it's next turned on.
 - **To turn it on:** the secrets `ACCOUNT_KEY` and `STRIPE_READ_KEY`, and `PRO_URL`, `PRO_LINK_ID`, `PRO_PRICE` and `PRO_SHIPS_BY`, must be set, or nothing shows. If `ACCOUNT_KEY` has never been set, make it with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`, save it in the password manager first, then set it; it can never be changed afterwards. Re-read the privacy notice and terms first: they gain their preorder paragraphs in the same deploy, so if you change them, change their dates to the day (`TERMS_UPDATED_PREORDER` in `src/server/landing.ts`, `UPDATED_PREORDER` in `src/sources/google/privacy.ts`). Set `"on"`, deploy, and check "The Payment Link".
 
 It worked when `/privacy` contains "A preorder is linked to your Google account", `/terms` contains "A preorder belongs to the Google account", the home page's Pro section states the price and ship month with no payment link, and signed in, "Preorder Pro" shows a notice before anything goes to Stripe.
