@@ -851,7 +851,7 @@ async function api(req: Request, env: Env, ctx: Ctx, path: string): Promise<Resp
       else if (!canSell(env)) pro = null;
     }
     // A copy that doesn't sell Pro says so, so the app shows no Pro entry at all (not even the free question).
-    return json({ connected: !!session, ...(pro ? { pro } : {}), ...(sellsPro(env) ? {} : { noPro: true as const }) } satisfies SessionResponse, 200, session ? {} : { "set-cookie": clearCookie(SESSION_COOKIE) });
+    return json({ connected: !!session, ...(pro ? { pro } : {}), ...(sellsPro(env) ? {} : { noPro: true as const }), ...(siteSettings(env).sourceUrl ? { source: siteSettings(env).sourceUrl! } : {}) } satisfies SessionResponse, 200, session ? {} : { "set-cookie": clearCookie(SESSION_COOKIE) });
   }
   if (!session) return apiError(401, "not_connected", "Not signed in.", { "set-cookie": clearCookie(SESSION_COOKIE) });
   if (path === "/api/key-check") {

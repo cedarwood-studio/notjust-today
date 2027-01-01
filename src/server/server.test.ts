@@ -4673,6 +4673,7 @@ describe("the hosted settings (PRO_PREORDER on)", () => {
   // answers are now those of a closed preorder (session, start, thanks and vote match "nokey"; terms and privacy differ from it only by the
   // extra settings that state carries). Before: the offer was open and the thanks page took any well-formed id.
   // "full.home" changed on purpose when the home page began stating the open preorder in its Pro section; the other two homes are unchanged.
+  // "plain.session" and "plain.sessionOut" changed on purpose when the session check began naming SOURCE_URL (set in "plain") for the About panel.
   const GOLDEN: Record<string, string> = {
     "full.home": "200 b6ed301a93f70933",
     "full.privacy": "200 ac1a14c992be4950",
@@ -4697,8 +4698,8 @@ describe("the hosted settings (PRO_PREORDER on)", () => {
     "plain.healthz": "200 eb838a7102681847",
     "plain.robots": "200 b0c36a6a84a09da4",
     "plain.manifest": "200 88b7d9e85cfae869",
-    "plain.session": "200 73d456572bbb79e9",
-    "plain.sessionOut": "200 918334dbf7540972",
+    "plain.session": "200 d967f19b7d2ee2b0",
+    "plain.sessionOut": "200 e1f6111920e153d2",
     "plain.voteGet": "200 88ecc3c0e1f0b911",
     "plain.votePost": "200 71d614823a2f412e",
     "plain.start": "404 84ab0bff59e7a57d",
@@ -4837,6 +4838,21 @@ describe("a copy that doesn't sell Pro", () => {
     expect((await getJson("/api/session", cookie)).body.noPro).toBeUndefined();
     env.ACCOUNT_KEY = "";
     expect((await getJson("/api/session", cookie)).body).toEqual({ connected: true });
+  });
+
+  it("the session check names this copy's source (SOURCE_URL) when set, for the About panel, and the browser keeps only an https link", async () => {
+    expect((await getJson("/api/session")).body.source).toBeUndefined();
+    env.SOURCE_URL = "https://git.example.test/my-copy";
+    expect((await getJson("/api/session")).body.source).toBe("https://git.example.test/my-copy");
+    delete env.SOURCE_URL;
+    const answer = (body: unknown) => createHttpSource("", (async () => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })) as typeof fetch);
+    const own = answer({ connected: true, source: "https://git.example.test/my-copy" });
+    expect(own.sourceUrl()).toBeNull();
+    await own.isConnected();
+    expect(own.sourceUrl()).toBe("https://git.example.test/my-copy");
+    const bad = answer({ connected: true, source: "javascript:alert(1)" });
+    await bad.isConnected();
+    expect(bad.sourceUrl()).toBeNull();
   });
 
   it("the browser's source reads the flag: no Pro entry until a session check from a copy that sells Pro", async () => {

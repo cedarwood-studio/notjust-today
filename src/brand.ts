@@ -16,7 +16,7 @@ export const APP_DESCRIPTOR = "a year view of Google Calendar";
 /** Who made the app, wherever a copy of it runs (who runs a copy is in its privacy notice and terms). */
 export const MAKER = { name: "Cedarwood Studio", url: "https://cedarwood.studio", wordmark: "/cedarwood.svg" } as const;
 
-/** The public source code and its license, as the About panel names them. */
+/** The original project's public source code and its license, as the About panel names them (a copy's own SOURCE_URL comes first). */
 export const SOURCE = { url: "https://github.com/cedarwood-studio/notjust-today", license: "AGPL-3.0" } as const;
 
 /** The mark: three bars of different lengths on a dark tile, as in public/icon.svg (16 by 16 units). */

@@ -497,7 +497,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
         )}
         {sheet === "pro" && <Sheet title={proTitle} onClose={() => setSheet(null)}>{proBody}</Sheet>}
         {sheet === "disconnect" && <DisconnectConfirm asSheet onCancel={() => setSheet(null)} onConfirm={disconnect} />}
-        {sheet === "about" && <About asSheet onClose={() => setSheet(null)} returnTo={phMoreBtn} />}
+        {sheet === "about" && <About asSheet source={client.sourceUrl()} onClose={() => setSheet(null)} returnTo={phMoreBtn} />}
         {detail}
         {toast && <div class="toast" role="status">{toast}</div>}
       </div>
@@ -584,7 +584,7 @@ function YearScreen({ client, offer, offline: openedOffline, onDisconnected }: {
         )}
       </main>
       {sheet === "disconnect" && <DisconnectConfirm onCancel={() => setSheet(null)} onConfirm={disconnect} />}
-      {sheet === "about" && <About onClose={() => setSheet(null)} returnTo={moreBtn} />}
+      {sheet === "about" && <About source={client.sourceUrl()} onClose={() => setSheet(null)} returnTo={moreBtn} />}
       {sheet === "pro" && (
         <div class="modal-wrap" onClick={() => setSheet(null)}>
           <div class="modal" role="dialog" aria-label={proTitle} onClick={(e) => e.stopPropagation()}>

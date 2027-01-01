@@ -69,8 +69,9 @@ test("computer: About opens from the More menu, keeps focus inside, and Escape o
   await expect(panel).toContainText("Made by");
   await drawn(panel);
   await outLink(panel, "Cedarwood Studio", "https://cedarwood.studio");
-  await outLink(panel, "Source code on GitHub", "https://github.com/cedarwood-studio/notjust-today");
-  await expect(panel).toContainText("AGPL-3.0");
+  // This local copy sets no SOURCE_URL, so the link goes to the original project's source (server.test.ts covers a copy that sets one).
+  await outLink(panel, "Source code", "https://github.com/cedarwood-studio/notjust-today");
+  await outLink(panel, "AGPL-3.0 license", "https://github.com/cedarwood-studio/notjust-today/blob/master/LICENSE");
   await expect(panel.getByRole("link", { name: "Privacy notice" })).toHaveAttribute("href", "/privacy");
   await expect(panel.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
   // This local copy has no COMMIT, so /version doesn't answer and no version shows.
@@ -111,7 +112,7 @@ test("phone: no wordmark in the header; About opens from the More sheet with the
   await expect(panel).toBeVisible();
   await expect(page.getByRole("dialog", { name: "More" })).toHaveCount(0);
   await drawn(panel);
-  await outLink(panel, "Source code on GitHub", "https://github.com/cedarwood-studio/notjust-today");
+  await outLink(panel, "Source code", "https://github.com/cedarwood-studio/notjust-today");
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(more(page)).toBeFocused();

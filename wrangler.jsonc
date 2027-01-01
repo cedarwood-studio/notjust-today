@@ -55,7 +55,7 @@
   //                   Set the after-payment redirect to https://<your domain>/pro/thanks?session_id={CHECKOUT_SESSION_ID}
   //   ALLOW_INDEXING  the launch switch. "yes" lets search engines index the home page, privacy and terms;
   //                   anything else keeps every page noindex and robots.txt closed
-  //   SOURCE_URL      where your copy's source code is, shown as a "Source" link on the home page, privacy and terms.
+  //   SOURCE_URL      where your copy's source code is, shown as a "Source" link on the home page, privacy and terms, and in the app's About panel.
   //                   The license (AGPL-3.0, section 13) asks a modified copy to offer its source to the people who use it
   //   PRIVACY_AI_HELPER  the AI service you use to read preorder ideas, as the privacy notice names it. Empty names none;
   //                   left out, the notice names the hosted copy's ("Anthropic's Claude")

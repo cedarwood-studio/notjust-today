@@ -83,7 +83,7 @@ A rollback restores the code and `vars` only; secrets and stored sessions stay a
 | `PRIVACY_OPERATOR`, `PRIVACY_CONTACT` | `vars` in `wrangler.jsonc` | Who runs the copy and how to reach them, on the privacy notice and terms |
 | `CANONICAL_ORIGIN` | `vars` | The one address the app answers on, if you use a domain |
 | `OPERATOR_URL` | `vars` | The footer's "Made by" link |
-| `SOURCE_URL` | `vars` | A "Source" link to your copy's code on the home page, privacy and terms. The license asks a modified copy run for others to offer its source |
+| `SOURCE_URL` | `vars` | A "Source" link to your copy's code on the home page, privacy and terms, and the "Source code" link in the app's About panel (which links this repository when it's empty). The license asks a modified copy run for others to offer its source |
 | `ALLOW_INDEXING` | `vars` | `"yes"` lets search engines index the home page, privacy and terms and serves a sitemap; anything else keeps everything `noindex` |
 
 Your choices in the app (layout, calendars switched off, single-day events) live in each browser's local storage. No password or key is in the code.

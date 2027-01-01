@@ -14,9 +14,10 @@ export function Wordmark({ class: cls }: { class: string }) {
 /**
  * What the app is, who made it, where its source is. A modal on a computer, a sheet on the phone. Focus moves in and
  * stays in until it closes (Escape, the Done button or a click outside), then goes back to `returnTo`, the button that
- * opened the menu it came from.
+ * opened the menu it came from. `source`: this copy's own source code (SOURCE_URL), when its server names one; otherwise
+ * the original project's.
  */
-export function About({ asSheet, onClose, returnTo }: { asSheet?: boolean; onClose: () => void; returnTo: RefObject<HTMLElement | null> }) {
+export function About({ asSheet, source, onClose, returnTo }: { asSheet?: boolean; source: string | null; onClose: () => void; returnTo: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   // The commit this copy runs, when the server knows it (/version answers only then); nothing otherwise.
   const [version, setVersion] = useState<string | null>(null);
@@ -43,9 +44,12 @@ export function About({ asSheet, onClose, returnTo }: { asSheet?: boolean; onClo
         <p class="about-maker">
           Made by <Wordmark class="about-wordmark" />
         </p>
-        <p>The code is open source under the {SOURCE.license} license, so anyone can read it or run their own copy.</p>
+        <p>
+          The code is open source under the{" "}
+          <a href={`${SOURCE.url}/blob/master/LICENSE`} target="_blank" rel="noopener">{SOURCE.license} license</a>, so anyone can read it or run their own copy.
+        </p>
         <p class="about-links">
-          <a href={SOURCE.url} target="_blank" rel="noopener">Source code on GitHub</a> <span aria-hidden="true">·</span> <a href="/privacy">Privacy notice</a>{" "}
+          <a href={source ?? SOURCE.url} target="_blank" rel="noopener">Source code</a> <span aria-hidden="true">·</span> <a href="/privacy">Privacy notice</a>{" "}
           <span aria-hidden="true">·</span> <a href="/terms">Terms</a>
           {version && <> <span aria-hidden="true">·</span> Version {version}</>}
         </p>
